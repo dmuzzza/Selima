@@ -32,6 +32,7 @@ from src.backtest.event_study import (
     ICC_MIN_CLUSTERS_FOR_LAG1,
     PLACEBO_MAX_SHIFT,
     PLACEBO_MIN_SHIFT,
+    WINDOW_UNIT_WEEKDAY_SESSIONS,
     ClusterDecision,
     ClusterLevel,
     SigmaEstimate,
@@ -756,6 +757,7 @@ class PowerReport:
     cost_floor_bps: float = 10.0
     icc: IccReport | None = None
     universe_sha256: str | None = None
+    window_unit: str = WINDOW_UNIT_WEEKDAY_SESSIONS
 
     @property
     def main_row(self) -> PowerRow | None:
@@ -1104,7 +1106,8 @@ def render_power_report(report: PowerReport) -> str:
         f"# Power only: {report.label} / {report.timeframe}",
         (
             f"Tickers: {len(report.tickers)} | events: {report.events} of "
-            f"{report.total_events} in the calendar"
+            f"{report.total_events} in the calendar | window: {report.main_window} "
+            f"{_unit_label(report.window_unit)}"
         ),
         (
             f"Universe: {report.universe_sha256[:16] if report.universe_sha256 else 'ad hoc, not frozen'}"
@@ -1142,7 +1145,7 @@ def render_power_report(report: PowerReport) -> str:
     lines.append("")
     lines.append("```")
     lines.append(
-        f"{'window':>7} {'events':>7} {'clusters':>9} {'sigma':>8} "
+        f"{'sessions':>8} {'events':>7} {'clusters':>9} {'sigma':>8} "
         f"{'MDE':>7} {'MDE@trials':>11} {'MDE clust':>10} {'target':>8}"
     )
     for row in report.rows:
@@ -1164,6 +1167,10 @@ def render_power_report(report: PowerReport) -> str:
         f"sigma is unconditional and measured on the {measured}: standard deviation "
         f"of all {report.sigma_windows} rolling window returns, not of the event "
         f"windows. median per-ticker sigma {median}."
+    )
+    lines.append(
+        f"Every window is counted in {_unit_label(report.window_unit)}: numbers from "
+        "runs made before ADR-035 counted bars and are not comparable."
     )
     lines.append(
         f"alpha {report.alpha:g} | trials {report.n_trials} (journal + grid) | "
@@ -1447,6 +1454,13 @@ def _render_icc(report: IccReport) -> list[str]:
         )
         lines.append("")
     return lines
+
+
+def _unit_label(window_unit: str) -> str:
+    """Plain name of the window unit, printed next to every number it affects."""
+    if window_unit == WINDOW_UNIT_WEEKDAY_SESSIONS:
+        return "weekday sessions (weekend bars do not count)"
+    return "bars"
 
 
 def _signed(value: float | None) -> str:

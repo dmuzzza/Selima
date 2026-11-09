@@ -27,6 +27,7 @@ import hashlib
 import json
 import math
 import random
+from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -39,7 +40,14 @@ from src.backtest.dividends import (
     find_ex_bar,
     ordered_candles,
 )
+from src.backtest.weekend import is_weekend_bar
 from src.market_data.models import Candle
+
+# The window is counted in weekday sessions, not in bars: the weekend session
+# exists since 2025-03, so a bar count would make the same window shorter in
+# calendar days at the end of the sample (ADR-035).
+WINDOW_UNIT_WEEKDAY_SESSIONS = "weekday_sessions"
+WINDOW_UNIT_BARS = "bars"
 
 # Eligibility outcomes that keep an event out of the sample. They are counters,
 # not errors: the report must show why the sample is smaller than the calendar.
@@ -54,9 +62,12 @@ NO_ENTRY_BAR = "no_entry_bar"
 class EventWindow:
     """One event placed on the entry and exit bars, without any PnL.
 
-    `entry_index` and `exit_index` are positions in the ordered candle list of
-    the ticker. The window is inclusive of both bars, so `window_sessions = 10`
-    means the return from the close of `D-10` to the close of `D`.
+    `entry_index` and `exit_index` are positions in the **weekday session series**
+    of the ticker (`weekday_sessions`), not in the raw candle list: the window is
+    counted in sessions of the main trading day, so a weekend bar never adds
+    length to it. The window is inclusive of both bars, so `window_sessions = 10`
+    means the return from the close of the 10th session before the exit to the
+    close of the exit session.
     """
 
     ticker: str
@@ -119,9 +130,12 @@ def scan_event_windows(
 ) -> WindowScan:
     """Place every event on an entry and an exit bar and keep the eligible ones.
 
-    The exit is the last session with the dividend (`D`), the bar before the
-    ex-bar; the entry is `window_sessions` sessions earlier. Both come from the
-    candle series, not from the calendar, so weekends and holidays are respected.
+    The exit is the last weekday session at or before the last session with the
+    dividend (`D`), the bar before the ex-bar; the entry is `window_sessions`
+    weekday sessions earlier. Both come from the candle series, not from the
+    calendar, so holidays are respected. Weekend bars do not count towards the
+    window (ADR-031, ADR-035); the ex-bar itself is still found on the full
+    series, so a Saturday drop stays the ex-bar.
 
     Filters, fixed before the run:
 
@@ -142,6 +156,18 @@ def scan_event_windows(
     ordered = {
         ticker.upper(): ordered_candles(candles) for ticker, candles in candles_by_ticker.items()
     }
+    # The window is counted in weekday sessions. Since 2025-03 the exchange trades
+    # on weekends (T2-23, ADR-031), so a window counted in bars would cover fewer
+    # calendar days in 2025-2026 than in 2020-2024 and the same idea would be
+    # measured differently across the sample. Weekend bars are not sessions of the
+    # main trading day and are dropped from the counting series.
+    sessions = {
+        ticker: weekday_sessions(series) for ticker, series in ordered.items()
+    }
+    session_times = {
+        ticker: [candle.open_time for candle in series]
+        for ticker, series in sessions.items()
+    }
     windows: list[EventWindow] = []
     counters = {
         OUT_OF_HISTORY: 0,
@@ -159,6 +185,9 @@ def scan_event_windows(
             counters[OUT_OF_HISTORY] += 1
             continue
 
+        # The ex-bar rule (ADR-030) is applied to the full series: a weekend bar is
+        # still a session where the price drops. Only the *counting* of the window
+        # skips weekend bars.
         found = find_ex_bar(
             series, event.last_buy_date, t1_settlement_switch=t1_settlement_switch
         )
@@ -168,8 +197,9 @@ def scan_event_windows(
             continue
 
         previous, ex_bar = found
-        exit_index = _index_of(series, previous)
-        if exit_index is None:
+        ticker = event.ticker.upper()
+        exit_index = bisect_right(session_times[ticker], previous.open_time) - 1
+        if exit_index < 0:
             counters[OUT_OF_HISTORY] += 1
             continue
         entry_index = exit_index - window_sessions
@@ -180,7 +210,7 @@ def scan_event_windows(
             counters[SEALED] += 1
             continue
 
-        entry_time = series[entry_index].open_time
+        entry_time = sessions[ticker][entry_index].open_time
         if event.declared_date is not None and event.declared_date > entry_time.date():
             counters[DECLARED_AFTER_ENTRY] += 1
             continue
@@ -189,11 +219,11 @@ def scan_event_windows(
 
         windows.append(
             EventWindow(
-                ticker=event.ticker.upper(),
+                ticker=ticker,
                 last_buy_date=event.last_buy_date,
                 declared_date=event.declared_date,
                 entry_time=entry_time,
-                exit_time=previous.open_time,
+                exit_time=sessions[ticker][exit_index].open_time,
                 entry_index=entry_index,
                 exit_index=exit_index,
                 status=event.status,
@@ -211,12 +241,20 @@ def scan_event_windows(
     )
 
 
-def _index_of(series: Sequence[Candle], candle: Candle) -> int | None:
-    """Index of the exact bar in the ordered series."""
-    for index, item in enumerate(series):
-        if item.open_time == candle.open_time:
-            return index
-    return None
+def weekday_sessions(candles: Sequence[Candle]) -> list[Candle]:
+    """Ordered candles without weekend bars: the series the window is counted in.
+
+    Since 2025-03 the exchange trades on Saturday and Sunday (T2-23, ADR-031), so
+    a window counted in bars covers fewer calendar days at the end of the sample
+    than at its start. Counting weekday sessions keeps "10 sessions" the same
+    length of market time across the whole history.
+
+    The ex-bar rule still runs on the full series: a weekend session is a real
+    session where the price drops, and dropping it from the *definition* of the
+    ex-bar would move the event. Only the counting and the returns skip weekend
+    bars.
+    """
+    return [candle for candle in ordered_candles(candles) if not is_weekend_bar(candle)]
 
 
 def window_return_bps(series: Sequence[Candle], window: EventWindow) -> float | None:
@@ -606,8 +644,7 @@ ICC_LEVELS = (CLUSTER_BY_MONTH, CLUSTER_BY_QUARTER, CLUSTER_BY_YEAR)
 # Fixed before the run: above this lag-1 correlation of adjacent cluster means the
 # seasons are not independent even when the within-cluster ICC is small, so the
 # gate moves one level coarser (ADR-033).
-ICC_MERGE_LAG1 = 0.3
-# Below this many clusters the lag-1 correlation is estimated from a handful of
+ICC_MERGE_LAG1 = 0.3# Below this many clusters the lag-1 correlation is estimated from a handful of
 # points and must not be read as a signal (the year level has about seven).
 ICC_MIN_CLUSTERS_FOR_LAG1 = 10
 DEFAULT_ICC_BOOTSTRAPS = 2000

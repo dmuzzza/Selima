@@ -162,10 +162,11 @@ p_selima_v8.1/
 │   │   │                                  (`underpowered`), обрезка запечатанного периода,
 │   │   │                                  Markdown-отчёт (ADR-032)
 │   │   ├── event_study.py             [C] событийная мощность: окна `D−N…D` из дивидендного
-│   │   │                                  календаря, фильтры (история, sealed, declared_date,
-│   │   │                                  not_paid), безусловная σ скользящих доходностей,
-│   │   │                                  placebo-окна (сдвиг 20–60 сессий), ICC по сезонам,
-│   │   │                                  выбор уровня кластеризации (ADR-033)
+│   │   │                                  календаря, окно в будних сессиях (weekend-бары не
+│   │   │                                  считаются, ADR-035), фильтры (история, sealed,
+│   │   │                                  declared_date, not_paid), безусловная σ скользящих
+│   │   │                                  доходностей, placebo-окна (сдвиг 20–60 сессий), ICC
+│   │   │                                  по сезонам, выбор уровня кластеризации (ADR-033)
 │   │   ├── walk_forward.py            [C] окна train/test, отбор параметров на train, OOS-прогон (ADR-015)
 │   │   ├── null_test.py               [C] контроль движка: случайные входы должны терять издержки (ADR-020)
 │   │   ├── heatmap.py                 [C] сетка TP/SL: плато или одна точка, пороги из validation.json (ADR-021)
@@ -336,7 +337,7 @@ PostgreSQL (`PgLiveTradeRepository` / `PgStopOrderRepository`). SQLite-репо�
 | `Dividends` (`dividends.py`) | `config/dividends.json`, `config/validation.json` (секция `dividends`), свечи | `portfolio.py`, `scripts/portfolio_run.py`, `scripts/verdict.py` |
 | `Verdict` (`verdict.py`) | `IntervalResult`-входы от `portfolio.py`, `heatmap.py`, `null_test.py`, `config/validation.json` (секция `verdict`) | `scripts/verdict.py` |
 | `Evaluate` (`evaluate.py`) | `verdict.py`, `hypothesis_log.py`, `config/validation.json` (секция `evaluate`) | `scripts/evaluate.py` |
-| `EventStudy` (`event_study.py`) | `dividends.py` (`find_ex_bar`), `config/dividends.json`, свечи, `config/validation.json` (секция `evaluate`) | `scripts/evaluate.py --power-only [--placebo-icc]` |
+| `EventStudy` (`event_study.py`) | `dividends.py` (`find_ex_bar`), `config/dividends.json`, свечи, `config/validation.json` (секция `evaluate`) | `scripts/evaluate.py --power-only [--placebo-icc]` (ADR-033; окно в будних сессиях — ADR-035) |
 | `Weekend` (`weekend.py`) | `PooledTrade`/`block_bootstrap` из `portfolio.py`, свечи, `config/validation.json` (секция `weekend` + `min_sample_trades`) | `scripts/weekend_audit.py` |
 | `HypothesisLog` (`hypothesis_log.py`) | `journal/hypotheses.jsonl` | `scripts/evaluate.py` (T2-25), отчёты |
 | `CostModel` (`costs.py`) | `config/commissions.py`, `config/costs.json` | `TradeSimulator`, `scripts/*` |

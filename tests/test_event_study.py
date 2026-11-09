@@ -55,6 +55,7 @@ from src.backtest.event_study import (
     unconditional_excess_sigma,
     unconditional_sigma,
     universe_sha256,
+    weekday_sessions,
     window_excess_bps,
     window_return_bps,
 )
@@ -65,20 +66,37 @@ START = date(2024, 1, 1)
 SEALED = date(2030, 1, 1)
 
 
-def series(length: int = 60, *, step: float = 1.0, base: float = 100.0) -> list[Candle]:
-    """Daily bars with a deterministic close: 100, 101, 102, ..."""
-    start = datetime(2024, 1, 1, 10, 0)
-    return [
-        Candle(
-            open_time=start + index * DAY,
-            open=base + index * step,
-            high=base + index * step + 0.5,
-            low=base + index * step - 0.5,
-            close=base + index * step,
-            volume=1_000,
-        )
-        for index in range(length)
-    ]
+def series(
+    length: int = 60,
+    *,
+    step: float = 1.0,
+    base: float = 100.0,
+    start: datetime = datetime(2024, 1, 1, 10, 0),
+    weekend: bool = False,
+) -> list[Candle]:
+    """Daily bars with a deterministic close: 100, 101, 102, ...
+
+    Weekday bars only by default, because a 1d series is a series of sessions and
+    the window is counted in weekday sessions (ADR-035). `weekend=True` adds
+    Saturday and Sunday bars, as the exchange does since 2025-03.
+    """
+    bars: list[Candle] = []
+    moment = start
+    while len(bars) < length:
+        if weekend or moment.weekday() < 5:
+            index = len(bars)
+            bars.append(
+                Candle(
+                    open_time=moment,
+                    open=base + index * step,
+                    high=base + index * step + 0.5,
+                    low=base + index * step - 0.5,
+                    close=base + index * step,
+                    volume=1_000,
+                )
+            )
+        moment += DAY
+    return bars
 
 
 def event(
@@ -117,6 +135,99 @@ def test_entry_is_window_sessions_before_the_last_cum_dividend_bar():
     assert window.entry_index == 20
     assert window.exit_time == candles[30].open_time
     assert window.entry_time == candles[20].open_time
+
+
+# ── window unit: weekday sessions (ADR-035) ────────────────────────────────
+
+
+def with_weekend_bars(weekdays: list[Candle]) -> list[Candle]:
+    """Insert a Saturday and a Sunday bar after every Friday, as since 2025-03."""
+    bars: list[Candle] = []
+    for candle in weekdays:
+        bars.append(candle)
+        if candle.open_time.weekday() == 4:
+            for offset in (1, 2):
+                moment = candle.open_time + offset * DAY
+                bars.append(
+                    Candle(
+                        open_time=moment,
+                        open=candle.close,
+                        high=candle.close,
+                        low=candle.close,
+                        close=candle.close,
+                        volume=1_000,
+                    )
+                )
+    return bars
+
+
+def test_window_counts_weekday_sessions_not_bars():
+    """A 10-session window must not shrink when weekend bars are present."""
+    candles = series(length=60, start=datetime(2025, 3, 3, 10, 0), weekend=True)
+    sessions = weekday_sessions(candles)
+    target = next(index for index, candle in enumerate(sessions) if index == 40)
+
+    window = scan_event_windows(
+        {"SBER": candles},
+        [event(last_buy=bar_date(sessions, target))],
+        window_sessions=10,
+        sealed_start=SEALED,
+    ).windows[0]
+
+    assert window.exit_index - window.entry_index == 10
+    assert all(
+        sessions[index].open_time.weekday() < 5
+        for index in range(window.entry_index, window.exit_index + 1)
+    )
+    # Counting bars instead would have moved the entry later: the same dates hold
+    # more bars once the weekend session exists.
+    raw_entry = next(
+        index for index, candle in enumerate(candles) if candle.open_time == window.entry_time
+    )
+    raw_exit = next(
+        index for index, candle in enumerate(candles) if candle.open_time == window.exit_time
+    )
+    assert raw_exit - raw_entry > 10
+
+
+def test_window_matches_across_eras_with_and_without_weekend_bars():
+    """The same weekday series gives the same window before and after 2025-03."""
+    weekdays = series(length=60, start=datetime(2025, 3, 3, 10, 0))
+    with_weekend = with_weekend_bars(weekdays)
+    target = 45
+
+    plain = scan_event_windows(
+        {"SBER": weekdays},
+        [event(last_buy=bar_date(weekdays, target))],
+        window_sessions=10,
+        sealed_start=SEALED,
+    ).windows[0]
+    extended = scan_event_windows(
+        {"SBER": with_weekend},
+        [event(last_buy=bar_date(weekdays, target))],
+        window_sessions=10,
+        sealed_start=SEALED,
+    ).windows[0]
+
+    assert plain.entry_time == extended.entry_time
+    assert plain.exit_time == extended.exit_time
+
+
+def test_ex_bar_on_a_saturday_still_ends_the_window_on_friday():
+    """The ex-bar rule runs on the full series; only the counting skips weekends."""
+    candles = series(length=60, start=datetime(2025, 3, 3, 10, 0), weekend=True)
+    fridays = [index for index, candle in enumerate(candles) if candle.open_time.weekday() == 4]
+    friday = candles[fridays[5]]
+
+    window = scan_event_windows(
+        {"SBER": candles},
+        [event(last_buy=friday.open_time.date())],
+        window_sessions=5,
+        sealed_start=SEALED,
+    ).windows[0]
+
+    assert window.exit_time == friday.open_time
+    assert window.exit_time.weekday() == 4
 
 
 def test_window_return_is_close_to_close_in_bps():

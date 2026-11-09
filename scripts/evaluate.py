@@ -89,6 +89,7 @@ from src.backtest.event_study import (  # noqa: E402
     CLUSTER_BY_QUARTER,
     CLUSTER_BY_YEAR,
     ICC_LEVELS,
+    WINDOW_UNIT_WEEKDAY_SESSIONS,
     ClusterLevel,
     basket_totals,
     choose_cluster_level,
@@ -104,6 +105,7 @@ from src.backtest.event_study import (  # noqa: E402
     scan_event_windows,
     unconditional_excess_sigma,
     unconditional_sigma,
+    weekday_sessions,
     window_excess_bps,
     window_return_bps,
 )
@@ -673,6 +675,13 @@ def run_power_only(args: argparse.Namespace) -> int:
     wanted = set(tickers)
     events = [event for event in calendar.events if event.ticker in wanted]
 
+    # The window is counted in weekday sessions (ADR-035): the weekend session
+    # exists since 2025-03, so counting bars would make the same window shorter in
+    # calendar days at the end of the sample. `raw` keeps every bar for the ex-bar
+    # rule; `sessions` is what the window, sigma, placebo and returns are measured
+    # on.
+    sessions = {ticker: weekday_sessions(candles) for ticker, candles in raw.items()}
+
     rows = []
     scans = {}
     sigma_of = unconditional_excess_sigma if args.excess else unconditional_sigma
@@ -687,7 +696,7 @@ def run_power_only(args: argparse.Namespace) -> int:
         sealed_start=evaluate_thresholds.sealed_start,
         t1_settlement_switch=dividend_thresholds.t1_settlement_switch,
     )
-    main_sigma = sigma_of(raw, args.window_sessions)
+    main_sigma = sigma_of(sessions, args.window_sessions)
 
     span_years = events_per_year = None
     if main_scan.windows:
@@ -708,7 +717,7 @@ def run_power_only(args: argparse.Namespace) -> int:
     if args.placebo_icc:
         icc_report = build_icc_report(
             args=args,
-            raw=raw,
+            raw=sessions,
             windows=main_scan.windows,
             sigma=main_sigma.sigma_bps,
             events=main_scan.events,
@@ -731,7 +740,7 @@ def run_power_only(args: argparse.Namespace) -> int:
                 sealed_start=evaluate_thresholds.sealed_start,
                 t1_settlement_switch=dividend_thresholds.t1_settlement_switch,
             )
-            sigma = sigma_of(raw, window)
+            sigma = sigma_of(sessions, window)
         clusters = cluster_count(scan.windows, args.cluster_by)
         rows.append(
             build_power_row(
@@ -801,6 +810,7 @@ def run_power_only(args: argparse.Namespace) -> int:
                 "tickers": list(tickers),
                 "universe_sha256": universe_sha,
                 "window_sessions": args.window_sessions,
+                "window_unit": WINDOW_UNIT_WEEKDAY_SESSIONS,
                 "windows": list(windows),
                 "rows": [row.describe() for row in rows],
                 "events": {
@@ -843,7 +853,10 @@ def run_power_only(args: argparse.Namespace) -> int:
         encoding="utf-8",
     )
 
-    print(f"power-only: {report.label} / {timeframe_name} tickers={len(tickers)}")
+    print(
+        f"power-only: {report.label} / {timeframe_name} tickers={len(tickers)} "
+        f"window={args.window_sessions} weekday sessions"
+    )
     print(
         f"events: eligible={main_scan.events} of {main_scan.total_events} "
         f"(out_of_history={main_scan.out_of_history} future={main_scan.future} "
