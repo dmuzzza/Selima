@@ -91,6 +91,9 @@ p_selima_v8.1/
 │   │   ├── timeframe.py               Enum Timeframe: 30m/1h/4h/1d/1w → CandleInterval
 │   │   ├── preparation.py             prepare_candles(): один ряд для бэктеста и live —
 │   │   │                              сортировка, отбрасывание `volume <= 0`, прогрев min_bars (ADR-028)
+│   │   ├── daily_load.py              [C] дневные свечи фиксированными чанками: `plan_chunks()`
+│   │   │                              (3 года, перекрытие 10 дней), `load_daily_range()`;
+│   │   │                              аддитивная загрузка через upsert (ADR-036)
 │   │   ├── history_manager.py         PostgreSQL: чтение/запись свечей, дедупликация, кэш
 │   │   ├── data_updater.py            обёртка: full_reload(), incremental_update(), instruments.json
 │   │   └── candle_loader.py           загрузка свечей (вспомогательный)
@@ -206,6 +209,11 @@ p_selima_v8.1/
 │   ├── test_sharpe_zscore.py          Sharpe/Z-score: порядок реализации, окно, пороги и причины None
 │   ├── test_scheduler_signal_lookup.py один вызов detect_signals за цикл обработки инструмента
 │   ├── test_pnl_baseline.py           baseline: пропуски по status, суммы и счётчики, compare с n/a
+│   ├── test_daily_load.py             чанки дневной загрузки: покрытие стыка, отсутствие дублей и дыр,
+│   │                                  повторный прогон, аддитивность по старым барам (ADR-036)
+│   ├── test_instrument_config.py      `enabled: false` виден исследовательским скриптам и скрыт от
+│   │                                  отчётов, резолв FIGI (class_code, неоднозначность, торгуемость),
+│   │                                  добавление записей без правки существующих (ADR-036)
 │   ├── test_allow_short_parity.py     backtest и live одинаково соблюдают allow_short
 │   ├── test_backtest_live_parity.py   паритет решений: сигнал на каждом баре, направление, проценты
 │   │                                  TP/SL, бар сигнала, одна позиция, идемпотентность; список
@@ -239,6 +247,11 @@ p_selima_v8.1/
 │                                          запечатанный OOS, --dry-run, --record-legacy, --power-only, ADR-032/033),
 │                                          weekend_audit.py (weekend-бары: группы сделок, микроструктура,
 │                                          расписание брокера, ADR-031),
+│                                          tickers_figi_table.py (резолв FIGI: class_code TQBR,
+│                                          торгуемость, неоднозначность — ошибка; --write добавляет
+│                                          новые тикеры как enabled=false, ADR-036),
+│                                          load_daily_history.py (1d с фиксированной даты чанками,
+│                                          аддитивно, ADR-036),
 │                                          clean_check.ps1 (ruff/mypy/pytest в чистом worktree: без .env и
 │                                          игнорируемых каталогов — проверка перед пушем)
 ├── optimization/                      [T] grid_tp_sl_dual_ma.py, optimize_macd_plus.py,

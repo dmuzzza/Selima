@@ -59,6 +59,7 @@ $cleanSet = @(
     "src/backtest/verdict.py"
     "src/backtest/walk_forward.py"
     "src/backtest/weekend.py"
+    "src/market_data/daily_load.py"
     "src/market_data/preparation.py"
     "src/strategies/_null_entry"
     "src/strategies/_template"
