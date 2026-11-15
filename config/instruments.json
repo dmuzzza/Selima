@@ -1,6 +1,6 @@
 {
-  "version": "1.0",
-  "last_updated": "2026-09-13T00:00:00Z",
+  "version": "1.1",
+  "last_updated": "2026-11-15T08:34:24Z",
   "description": "Trading instruments configuration",
   "instruments": [
     {
@@ -440,6 +440,358 @@
       "timeframes": [
         "1h",
         "4h",
+        "1d"
+      ]
+    },
+    {
+      "figi": "TCS10A0JNAB6",
+      "ticker": "ABIO",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG002W2FT69",
+      "ticker": "ABRD",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG004S688G4",
+      "ticker": "AKRN",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG000W325F7",
+      "ticker": "AQUA",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG004S68758",
+      "ticker": "BANE",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG004S686N0",
+      "ticker": "BANEP",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG000TY1CD1",
+      "ticker": "BELU",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG000QJW156",
+      "ticker": "BSPB",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG000F6YPH8",
+      "ticker": "ELFV",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG00475JZZ6",
+      "ticker": "FEES",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "TCS2207L1061",
+      "ticker": "HHRU",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG00475K2X9",
+      "ticker": "HYDR",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG000LNHHJ9",
+      "ticker": "KMAZ",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG000SK7JS5",
+      "ticker": "LNZL",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG000SR0YS4",
+      "ticker": "LNZLP",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG000NLCCM3",
+      "ticker": "LSNGP",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG004S68C39",
+      "ticker": "LSRG",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "TCS00Y3XYV94",
+      "ticker": "MDMG",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG000VH7TZ8",
+      "ticker": "MRKC",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG000VG1034",
+      "ticker": "MRKP",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG000VKG4R5",
+      "ticker": "MRKU",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG000TJ6F42",
+      "ticker": "MRKZ",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG004S687G6",
+      "ticker": "MSRS",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG004S68FR6",
+      "ticker": "MTLRP",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG004S68CP5",
+      "ticker": "MVID",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG00BGKYH17",
+      "ticker": "NKHP",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG004S68BR5",
+      "ticker": "NMTP",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG000RK52V1",
+      "ticker": "OGKB",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG000R607Y3",
+      "ticker": "PLZL",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "TCS90A0JQUZ6",
+      "ticker": "RAGR",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG004S68696",
+      "ticker": "RASP",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG004731354",
+      "ticker": "ROSN",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG004S685M3",
+      "ticker": "RTKMP",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG0047315Y7",
+      "ticker": "SBERP",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG004S684M6",
+      "ticker": "SIBN",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG0047315D0",
+      "ticker": "SNGS",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG004S68JR8",
+      "ticker": "SVAV",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG004S68829",
+      "ticker": "TATNP",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG000QFH687",
+      "ticker": "TGKA",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG000RG4ZQ4",
+      "ticker": "TGKN",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG004TC84Z8",
+      "ticker": "TRMK",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG000RJL816",
+      "ticker": "TTLK",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG004S686W0",
+      "ticker": "UPRO",
+      "enabled": false,
+      "timeframes": [
+        "1d"
+      ]
+    },
+    {
+      "figi": "BBG004S68CV8",
+      "ticker": "VSMO",
+      "enabled": false,
+      "timeframes": [
         "1d"
       ]
     }
