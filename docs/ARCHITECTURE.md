@@ -78,7 +78,8 @@ p_selima_v8.1/
 │   ├── costs.json                     [C] издержки бэктеста по инструментам: спред/проскальзывание (ADR-016)
 │   ├── dividends.json                 [C] дивидендный календарь: `last_buy_date`, `dividend_gross`,
 │   │                                      `payouts` (слитые выплаты), `annotations` (status/note/
-│   │                                      reference), `source: api|manual`; version + sha256 (ADR-025)
+│   │                                      reference), `source: api|manual`; version 4 — 569
+│   │                                      платёжных дней по 83 тикерам (ADR-025, ADR-036)
 │   ├── tp_sl.json                     [C] TP/SL по стратегиям + version/sha256; нет ключа — ошибка (ADR-019)
 │   └── power_universe.json            [C] зафиксированная вселенная событийной идеи: правило,
 │                                          список тикеров, sha256 списка (ADR-033)
