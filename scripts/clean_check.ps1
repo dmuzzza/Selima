@@ -56,6 +56,7 @@ $cleanSet = @(
     "src/backtest/null_test.py"
     "src/backtest/portfolio.py"
     "src/backtest/simulator.py"
+    "src/backtest/universe_quality.py"
     "src/backtest/verdict.py"
     "src/backtest/walk_forward.py"
     "src/backtest/weekend.py"

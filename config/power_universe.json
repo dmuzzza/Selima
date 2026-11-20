@@ -1,6 +1,6 @@
 {
-  "version": "1",
-  "created": "2026-11-09",
+  "version": "2",
+  "created": "2026-11-20",
   "rule": "Shares listed by T-Invest on 2026-11-09 with currency=rub, api_trade_available_flag, liquidity_flag, first_1day_candle_date <= 2020-12-31 and at least one dividend between 2020-01-01 and the selection date. The liquidity flag is today's state and biases the sample towards survivors; that is accepted and recorded (ADR-033, p. 13). An issuer whose payout was announced and later cancelled stays in the list (not_paid events are kept), so a cancelled dividend does not remove the ticker. The list was frozen before any result of the idea was seen; changing it after a run is a new attempt in the journal.",
   "tickers": [
     "ABIO",
@@ -15,7 +15,6 @@
     "BELU",
     "BSPB",
     "CHMF",
-    "ELFV",
     "FEES",
     "FLOT",
     "GAZP",
@@ -26,8 +25,6 @@
     "IRAO",
     "KMAZ",
     "LKOH",
-    "LNZL",
-    "LNZLP",
     "LSNGP",
     "LSRG",
     "MAGN",
@@ -51,12 +48,10 @@
     "OZON",
     "PHOR",
     "PLZL",
-    "RAGR",
     "RASP",
     "ROSN",
     "RTKM",
     "RTKMP",
-    "RUAL",
     "SBER",
     "SBERP",
     "SELG",
@@ -80,5 +75,49 @@
     "X5",
     "YDEX"
   ],
-  "sha256": "97ce792bd74efe3a8dd7e776fb036cee5bf1de0c7148c65ee1128086f9725921"
+  "sha256": "7b93ae89a3452a0a8c93788cfbf0903ad4c70fcff9520964144a5b7e66ce3c7c",
+  "quality": {
+    "thresholds": {
+      "min_events": 2,
+      "min_bars": 250,
+      "min_applied_share": 0.6,
+      "expected_gap_sigma_multiplier": 2.0,
+      "large_move_percent": 20.0,
+      "max_gap_days": 20,
+      "warn_applied_share": 0.8,
+      "thresholds": "10+validation.json"
+    },
+    "excluded": [
+      {
+        "ticker": "ELFV",
+        "reasons": [
+          "(a) 1 event(s) in history < 2"
+        ]
+      },
+      {
+        "ticker": "LNZL",
+        "reasons": [
+          "(b) applied_share 0.50 < 0.6 (1/2 events above 2 sigma)"
+        ]
+      },
+      {
+        "ticker": "LNZLP",
+        "reasons": [
+          "(b) applied_share 0.00 < 0.6 (0/1 events above 2 sigma)"
+        ]
+      },
+      {
+        "ticker": "RAGR",
+        "reasons": [
+          "(a) 1 event(s) in history < 2"
+        ]
+      },
+      {
+        "ticker": "RUAL",
+        "reasons": [
+          "(a) 1 event(s) in history < 2"
+        ]
+      }
+    ]
+  }
 }
