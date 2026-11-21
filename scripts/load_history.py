@@ -22,7 +22,7 @@ import json
 import logging
 import os
 import sys
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,7 +44,45 @@ from src.market_data.timeframe import Timeframe  # noqa: E402
 INSTRUMENTS_PATH = ROOT / "config" / "instruments.json"
 DEFAULT_START = date(2020, 1, 1)
 
+# A resumed run must not re-download what is already stored. The first trading
+# day of 2020 is 01-03 (01-01 and 01-02 are holidays), so the start is checked
+# with a slack; the tail is checked against the freshest bar of the timeframe,
+# with room for a weekend plus a holiday. Intact boundaries do not prove a whole
+# series: the longest gap must stay under a lost chunk. Measured on the 1h data:
+# the 2022 halt is 26 d 10 h, the longest legitimate suspension (ABIO, ABRD) is
+# 30 d 15 h, a lost 89-day chunk leaves 83 days (ALRS, AKRN). 45 days sits
+# between them (ADR-037).
+SKIP_START_SLACK_DAYS = 10
+SKIP_FRESHNESS_DAYS = 3
+SKIP_MAX_GAP_DAYS = 45
+
 logger = logging.getLogger("load_history")
+
+
+def is_complete(
+    bounds: tuple[datetime, datetime] | None,
+    *,
+    start: datetime,
+    newest: datetime | None,
+    max_gap: timedelta | None = None,
+) -> bool:
+    """True when the stored series already covers the requested range.
+
+    A series that begins after `start` is *not* treated as complete: a ticker
+    listed in 2023 legitimately starts later, and nothing in the database tells
+    that apart from a load that stopped early, so it is fetched again. The same
+    goes for an internal gap longer than `SKIP_MAX_GAP_DAYS`: the boundaries look
+    intact, but a chunk in the middle is missing.
+    """
+    if bounds is None or newest is None:
+        return False
+    if max_gap is not None and max_gap > timedelta(days=SKIP_MAX_GAP_DAYS):
+        return False
+    first, last = bounds
+    return (
+        first <= start + timedelta(days=SKIP_START_SLACK_DAYS)
+        and last >= newest - timedelta(days=SKIP_FRESHNESS_DAYS)
+    )
 
 
 def load_instruments(path: Path) -> dict[str, str]:
@@ -82,6 +120,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="default: from the documented limits of the timeframe",
     )
     parser.add_argument("--limit", type=int, help="first N tickers only")
+    parser.add_argument(
+        "--skip-existing",
+        action="store_true",
+        help="skip a ticker whose stored series already covers the range",
+    )
     return parser.parse_args(argv)
 
 
@@ -133,12 +176,24 @@ def main(argv: list[str] | None = None) -> int:
 
     failures: list[str] = []
     total_fetched = 0
+    skipped = 0
+    newest = history.get_latest_open_time(timeframe) if args.skip_existing else None
     print(f"{'Ticker':<10} | {'Bars':>6} | {'First':<16} | {'Last':<16} | "
           f"{'Fetched':>7} | Status")
     print("-" * 84)
 
     for ticker in tickers:
         figi = available[ticker]
+        if args.skip_existing and is_complete(
+            history.get_bounds(figi, timeframe),
+            start=start,
+            newest=newest,
+            max_gap=history.get_max_gap(figi, timeframe),
+        ):
+            skipped += 1
+            print(f"{ticker:<10} | {'-':>6} | {'-':<16} | {'-':<16} | {'-':>7} | skip")
+            continue
+
         stats = load_range(
             loader,
             figi=figi,
@@ -169,7 +224,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  ! {ticker}: {error}")
 
     print()
-    print(f"tickers: {len(tickers)}, failed: {len(failures)}, "
+    print(f"tickers: {len(tickers)}, skipped: {skipped}, failed: {len(failures)}, "
           f"candles fetched: {total_fetched}")
     if failures:
         print("failed: " + ", ".join(failures))

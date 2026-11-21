@@ -29,6 +29,10 @@ API_LIMITS = {
 }
 
 
+class ChunkLoadError(RuntimeError):
+    """Хотя бы один чанк не загрузился: серия неполная, об этом надо сказать вслух."""
+
+
 class CandleLoader:
     """
     Загрузчик свечей с учетом API лимитов.
@@ -80,6 +84,7 @@ class CandleLoader:
         
         total_loaded = 0
         total_skipped = 0
+        errors: list[str] = []
         
         # Загружаем каждый chunk
         for i, (chunk_start, chunk_end) in enumerate(chunks, 1):
@@ -122,6 +127,10 @@ class CandleLoader:
                 logger.error(f"[chunk {i}] ❌ Error: {e}", exc_info=True)
                 if verbose:
                     print(f"  ❌ Error: {e}")
+                errors.append(
+                    f"chunk {i} ({chunk_start.date()}..{chunk_end.date()}): "
+                    f"{type(e).__name__}: {e}"
+                )
                 continue
         
         if verbose:
@@ -131,6 +140,13 @@ class CandleLoader:
         
         logger.info(f"[load_period END] Total loaded: {total_loaded}")
         
+        if errors:
+            # Молча потерянный чанк выглядел как успешная загрузка: вызывающий
+            # видел «ok», а серия оставалась короче (ADR-037).
+            raise ChunkLoadError(
+                f"{len(errors)} of {len(chunks)} chunks failed: " + "; ".join(errors[:3])
+            )
+
         return total_loaded, total_skipped
     
     def _calculate_chunks(

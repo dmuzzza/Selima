@@ -1,7 +1,7 @@
 import logging
 from datetime import datetime, timedelta, timezone
 import pytz
-from typing import Dict, List, Optional
+from typing import Dict, List
 import os
 
 from sqlalchemy import create_engine, Column, String, Float, Integer, DateTime, Boolean, UniqueConstraint, BigInteger, Numeric
@@ -16,6 +16,14 @@ logger = logging.getLogger(__name__)
 
 # SQLAlchemy setup
 Base = declarative_base()
+
+# A long batch load dies silently when the server drops the socket: without
+# these settings psycopg2 waits on a dead connection forever, and the run looks
+# alive while nothing is written (ADR-037).
+DB_CONNECT_TIMEOUT_S = 10
+DB_STATEMENT_TIMEOUT_MS = 120_000
+DB_POOL_RECYCLE_S = 1800
+WRITE_ATTEMPTS = 2  # one retry: a dropped connection is usually transient
 
 
 class MarketData(Base):
@@ -57,7 +65,19 @@ class HistoryManager:
             f"?sslmode=require"
         )
 
-        self.engine = create_engine(db_url, pool_pre_ping=True)
+        self.engine = create_engine(
+            db_url,
+            pool_pre_ping=True,
+            pool_recycle=DB_POOL_RECYCLE_S,
+            connect_args={
+                "connect_timeout": DB_CONNECT_TIMEOUT_S,
+                "keepalives": 1,
+                "keepalives_idle": 30,
+                "keepalives_interval": 10,
+                "keepalives_count": 3,
+                "options": f"-c statement_timeout={DB_STATEMENT_TIMEOUT_MS}",
+            },
+        )
         # Base.metadata.create_all НЕ НУЖЕН — таблица уже создана через DBeaver
         self.Session = sessionmaker(bind=self.engine)
 
@@ -222,6 +242,66 @@ class HistoryManager:
         """
         all_candles = self.get_candles(figi, timeframe)
         return all_candles[-limit:] if all_candles else []
+
+    def get_bounds(
+        self, figi: str, timeframe: Timeframe
+    ) -> tuple[datetime, datetime] | None:
+        """Первый и последний бар серии в БД; None, если строк нет.
+
+        Читает две агрегатные колонки вместо всей серии: вызывается до загрузки,
+        чтобы решить, нужно ли качать тикер заново.
+        """
+        session = self.Session()
+        try:
+            row = session.query(
+                func.min(MarketData.open_time), func.max(MarketData.open_time)
+            ).filter(
+                MarketData.figi == figi,
+                MarketData.timeframe == timeframe.value,
+            ).one()
+            first = row[0]
+            last = row[1]
+            if first is None or last is None:
+                return None
+            return first, last
+        finally:
+            session.close()
+
+    def get_latest_open_time(self, timeframe: Timeframe) -> datetime | None:
+        """Самый свежий бар таймфрейма по всем тикерам: по нему видно отставание."""
+        session = self.Session()
+        try:
+            return session.query(func.max(MarketData.open_time)).filter(
+                MarketData.timeframe == timeframe.value
+            ).scalar()
+        finally:
+            session.close()
+
+    def get_max_gap(self, figi: str, timeframe: Timeframe) -> timedelta | None:
+        """Самый длинный разрыв между соседними барами; None, если баров меньше двух.
+
+        Целые границы ряда не доказывают, что серия полная: потерянный чанк
+        оставляет дыру в середине (ALRS 1h — 83 дня, ADR-037).
+        """
+        session = self.Session()
+        try:
+            row = session.execute(
+                text(
+                    """
+                    SELECT max(open_time - previous) AS gap
+                    FROM (
+                        SELECT open_time,
+                               lag(open_time) OVER (ORDER BY open_time) AS previous
+                        FROM market_data
+                        WHERE figi = :figi AND timeframe = :timeframe
+                    ) AS series
+                    """
+                ),
+                {"figi": figi, "timeframe": timeframe.value},
+            ).one()
+            return row[0]
+        finally:
+            session.close()
     
     def get_stats(self) -> Dict:
         session = self.Session()
@@ -278,7 +358,9 @@ class HistoryManager:
                 return
             
             # Сохраняем новые свечи в БД
-            self._save_candles_to_db(figi, timeframe, new_candles)
+            self._save_candles_to_db(
+                figi, self._stored_ticker(figi, timeframe), timeframe, new_candles
+            )
             
             # Очищаем кэш для этого ключа
             if key in self._cache:
@@ -317,70 +399,94 @@ class HistoryManager:
     
     def _save_candles_to_db(self, figi: str, ticker: str, timeframe: Timeframe, candles: List[Candle]):
         """
-        Сохраняет свечи в БД, игнорируя дубликаты на уровне БД.
-        Использует INSERT OR IGNORE для эффективной обработки.
+        Сохраняет свечи в БД через UPSERT (дубликаты обновляются).
+
+        Одна повторная попытка: разорванное соединение обычно разовое.
+        Если не удалась и она — исключение уходит наверх, чтобы чанк попал в
+        статистику ошибок загрузки, а не считался сохранённым.
         """
+        candles = self._convert_utc_to_msk(candles)
+
+        if not candles:
+            logger.debug(f"No candles to save for {figi} {timeframe.value}")
+            return
+
+        # Подготавливаем данные для bulk insert
+        rows_data = [
+            {
+                'figi': figi,
+                'ticker': ticker,
+                'timeframe': timeframe.value,
+                'open_time': candle.open_time,
+                'open': candle.open,
+                'high': candle.high,
+                'low': candle.low,
+                'close': candle.close,
+                'volume': candle.volume,
+                'is_complete': candle.is_complete,
+                'candle_source': candle.candle_source
+            }
+            for candle in candles
+        ]
+
+        # UPSERT: если строка уже есть — обновляем все поля (включая is_complete)
+        sql = text("""
+            INSERT INTO market_data
+            (figi, ticker, timeframe, open_time, open, high, low, close, volume,
+            is_complete, candle_source)
+            VALUES
+            (:figi, :ticker, :timeframe, :open_time, :open, :high, :low, :close, :volume,
+            :is_complete, :candle_source)
+            ON CONFLICT (figi, timeframe, open_time) DO UPDATE SET
+                open = EXCLUDED.open,
+                high = EXCLUDED.high,
+                low = EXCLUDED.low,
+                close = EXCLUDED.close,
+                volume = EXCLUDED.volume,
+                is_complete = EXCLUDED.is_complete,
+                candle_source = EXCLUDED.candle_source
+        """)
+
+        last_error: Exception | None = None
+        for attempt in range(1, WRITE_ATTEMPTS + 1):
+            session = self.Session()
+            try:
+                session.execute(sql, rows_data)
+                session.commit()
+                last_error = None
+                break
+            except Exception as exc:  # noqa: BLE001 - retried below, then re-raised
+                last_error = exc
+                session.rollback()
+                logger.warning(
+                    f"Save failed for {figi} {timeframe.value} "
+                    f"(attempt {attempt}/{WRITE_ATTEMPTS}): {type(exc).__name__}: {exc}"
+                )
+            finally:
+                session.close()
+
+        if last_error is not None:
+            raise last_error
+
+        logger.info(
+            f"✓ Processed {len(candles)} candles for {figi} {timeframe.value} "
+            f"(duplicates auto-ignored)"
+        )
+
+        # Очищаем кэш
+        key = self._get_key(figi, timeframe)
+        if key in self._cache:
+            del self._cache[key]
+
+    def _stored_ticker(self, figi: str, timeframe: Timeframe) -> str:
+        """Тикер, уже записанный для этой серии: в `market_data` он NOT NULL."""
         session = self.Session()
         try:
-            candles = self._convert_utc_to_msk(candles)
-            
-            if not candles:
-                logger.debug(f"No candles to save for {figi} {timeframe.value}")
-                return
-            
-            # Подготавливаем данные для bulk insert
-            rows_data = [
-                {
-                    'figi': figi,
-                    'ticker': ticker,
-                    'timeframe': timeframe.value,
-                    'open_time': candle.open_time,
-                    'open': candle.open,
-                    'high': candle.high,
-                    'low': candle.low,
-                    'close': candle.close,
-                    'volume': candle.volume,
-                    'is_complete': candle.is_complete,  
-                    'candle_source': candle.candle_source  
-                }
-                for candle in candles
-            ]
-            
-            # UPSERT: если строка уже есть — обновляем все поля (включая is_complete)
-            sql = text("""
-                INSERT INTO market_data
-                (figi, ticker, timeframe, open_time, open, high, low, close, volume,
-                is_complete, candle_source)
-                VALUES
-                (:figi, :ticker, :timeframe, :open_time, :open, :high, :low, :close, :volume,
-                :is_complete, :candle_source)
-                ON CONFLICT (figi, timeframe, open_time) DO UPDATE SET
-                    open = EXCLUDED.open,
-                    high = EXCLUDED.high,
-                    low = EXCLUDED.low,
-                    close = EXCLUDED.close,
-                    volume = EXCLUDED.volume,
-                    is_complete = EXCLUDED.is_complete,
-                    candle_source = EXCLUDED.candle_source
-            """)
-            
-            session.execute(sql, rows_data)
-            session.commit()
-            
-            logger.info(
-                f"✓ Processed {len(candles)} candles for {figi} {timeframe.value} "
-                f"(duplicates auto-ignored)"
-            )
-            
-            # Очищаем кэш
-            key = self._get_key(figi, timeframe)
-            if key in self._cache:
-                del self._cache[key]
-        
-        except Exception as e:
-            session.rollback()
-            logger.error(f"Error saving candles: {e}")
-        
+            ticker = session.query(MarketData.ticker).filter(
+                MarketData.figi == figi,
+                MarketData.timeframe == timeframe.value,
+            ).limit(1).scalar()
+            return ticker or figi
         finally:
             session.close()
 
