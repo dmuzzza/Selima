@@ -207,16 +207,20 @@ def main(argv: list[str] | None = None) -> int:
         total_fetched += stats.fetched
 
         stored = history.get_candles(figi, timeframe)
+        # The status column must tell the truth: a ticker with a failed chunk has
+        # rows, but its series is short (LSNGP 1h lost 89 days and still printed
+        # "ok" before this).
+        status = "ok" if stats.ok and stored else ("partial" if stored else "no candles")
         if stored:
             first = min(candle.open_time for candle in stored)
             last = max(candle.open_time for candle in stored)
             print(f"{ticker:<10} | {len(stored):>6} | "
                   f"{first.strftime('%Y-%m-%d %H:%M'):<16} | "
                   f"{last.strftime('%Y-%m-%d %H:%M'):<16} | "
-                  f"{stats.fetched:>7} | ok")
+                  f"{stats.fetched:>7} | {status}")
         else:
             print(f"{ticker:<10} | {0:>6} | {'-':<16} | {'-':<16} | "
-                  f"{stats.fetched:>7} | no candles")
+                  f"{stats.fetched:>7} | {status}")
 
         if not stats.ok or not stored:
             failures.append(ticker)
