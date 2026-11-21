@@ -93,8 +93,9 @@ p_selima_v8.1/
 │   │   ├── timeframe.py               Enum Timeframe: 30m/1h/4h/1d/1w → CandleInterval
 │   │   ├── preparation.py             prepare_candles(): один ряд для бэктеста и live —
 │   │   │                              сортировка, отбрасывание `volume <= 0`, прогрев min_bars (ADR-028)
-│   │   ├── daily_load.py              [C] дневные свечи фиксированными чанками: `plan_chunks()`
-│   │   │                              (3 года, перекрытие 10 дней), `load_daily_range()`;
+│   │   ├── daily_load.py              [C] свечи любого ТФ фиксированными чанками: `plan_chunks()`,
+│   │   │                              `default_chunk_settings()` (1d/1w — 3 года и 10 дней,
+│   │   │                              1h/4h/30m — 89 дней и 3 дня по лимитам API), `load_range()`;
 │   │   │                              аддитивная загрузка через upsert (ADR-036)
 │   │   ├── history_manager.py         PostgreSQL: чтение/запись свечей, дедупликация, кэш
 │   │   ├── data_updater.py            обёртка: full_reload(), incremental_update(), instruments.json
@@ -260,8 +261,8 @@ p_selima_v8.1/
 │                                          tickers_figi_table.py (резолв FIGI: class_code TQBR,
 │                                          торгуемость, неоднозначность — ошибка; --write добавляет
 │                                          новые тикеры как enabled=false, ADR-036),
-│                                          load_daily_history.py (1d с фиксированной даты чанками,
-│                                          аддитивно, ADR-036),
+│                                          load_history.py (любой ТФ с фиксированной даты чанками
+│                                          по лимитам API, аддитивно, ADR-036),
 │                                          universe_quality.py (правила (а)-(в), три числа
 │                                          n_checkable, пометки ряда, движения > 20%, запись
 │                                          вселенной v2, ADR-033 п. 15–17),

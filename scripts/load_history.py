@@ -1,8 +1,8 @@
-r"""Load daily candles from a fixed start date, in chunks, additively.
+r"""Load candles of any timeframe from a fixed start date, in chunks, additively.
 
-The universe of the event idea needs one long daily series per ticker from the
-same date, otherwise sigma and the event count are measured on different windows.
-The loader asks the API for three-year pieces with a small overlap
+A series has to start at the same date for every ticker, otherwise sigma and the
+signal count are measured on different windows (ADR-036). The loader asks the API
+for pieces sized by the documented limits of the timeframe
 (`src/market_data/daily_load.py`) and stores them through the existing upsert, so
 a re-run neither duplicates rows nor shortens a series that is already longer.
 
@@ -11,8 +11,8 @@ cover the same beginning. The ticker list comes from `--universe-file` (frozen,
 hash-checked) or from every entry of `config/instruments.json` — `enabled` is a
 trading flag, not a reason to leave a ticker without candles.
 
-    .venv\\Scripts\\python.exe scripts/load_daily_history.py --start 2020-01-01 --universe-file config/power_universe.json
-    .venv\\Scripts\\python.exe scripts/load_daily_history.py --start 2020-01-01 --tickers SBER GAZP
+    .venv\\Scripts\\python.exe scripts/load_history.py --timeframe 1d --start 2020-01-01 --universe-file config/power_universe.json
+    .venv\\Scripts\\python.exe scripts/load_history.py --timeframe 1h --start 2020-01-01 --tickers SBER GAZP LKOH
 """
 
 from __future__ import annotations
@@ -35,9 +35,8 @@ from src.backtest.event_study import load_power_universe  # noqa: E402
 from src.brokers.broker_factory import BrokerFactory  # noqa: E402
 from src.market_data.candle_loader import CandleLoader  # noqa: E402
 from src.market_data.daily_load import (  # noqa: E402
-    DEFAULT_CHUNK_DAYS,
-    DEFAULT_OVERLAP_DAYS,
-    load_daily_range,
+    default_chunk_settings,
+    load_range,
 )
 from src.market_data.history_manager import HistoryManager  # noqa: E402
 from src.market_data.timeframe import Timeframe  # noqa: E402
@@ -45,7 +44,7 @@ from src.market_data.timeframe import Timeframe  # noqa: E402
 INSTRUMENTS_PATH = ROOT / "config" / "instruments.json"
 DEFAULT_START = date(2020, 1, 1)
 
-logger = logging.getLogger("load_daily_history")
+logger = logging.getLogger("load_history")
 
 
 def load_instruments(path: Path) -> dict[str, str]:
@@ -59,13 +58,29 @@ def load_instruments(path: Path) -> dict[str, str]:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Load daily candles from a fixed start")
+    parser = argparse.ArgumentParser(description="Load candles of any timeframe")
+    parser.add_argument(
+        "--timeframe",
+        default="1d",
+        choices=[timeframe.value for timeframe in Timeframe],
+        help="default: 1d",
+    )
     parser.add_argument("--start", default=DEFAULT_START.isoformat())
     parser.add_argument("--end", default=None, help="default: today (UTC)")
     parser.add_argument("--tickers", nargs="*", help="explicit ticker list")
     parser.add_argument("--universe-file", help="frozen universe (tickers + sha256)")
-    parser.add_argument("--chunk-days", type=int, default=DEFAULT_CHUNK_DAYS)
-    parser.add_argument("--overlap-days", type=int, default=DEFAULT_OVERLAP_DAYS)
+    parser.add_argument(
+        "--chunk-days",
+        type=int,
+        default=None,
+        help="default: from the documented limits of the timeframe",
+    )
+    parser.add_argument(
+        "--overlap-days",
+        type=int,
+        default=None,
+        help="default: from the documented limits of the timeframe",
+    )
     parser.add_argument("--limit", type=int, help="first N tickers only")
     return parser.parse_args(argv)
 
@@ -79,6 +94,7 @@ def main(argv: list[str] | None = None) -> int:
     if not token:
         raise SystemExit("TINKOFF_API_TOKEN is not set (environment or .env)")
 
+    timeframe = Timeframe(args.timeframe)
     start = datetime.combine(date.fromisoformat(args.start), time.min, tzinfo=UTC)
     end_date = date.fromisoformat(args.end) if args.end else datetime.now(UTC).date()
     end = datetime.combine(end_date, time.min, tzinfo=UTC)
@@ -101,40 +117,50 @@ def main(argv: list[str] | None = None) -> int:
             "Tickers missing from config/instruments.json: " + ", ".join(unknown)
         )
 
+    chunk_days, overlap_days = default_chunk_settings(timeframe)
+    if args.chunk_days is not None:
+        chunk_days = args.chunk_days
+    if args.overlap_days is not None:
+        overlap_days = args.overlap_days
+
     broker = BrokerFactory.create("sdk", token)
     history = HistoryManager(broker)
     loader = CandleLoader(history, broker)
 
-    print(f"start {start.date()} -> {end.date()}, chunks of {args.chunk_days} days "
-          f"(overlap {args.overlap_days}), tickers {len(tickers)}")
+    print(f"{timeframe.value}: start {start.date()} -> {end.date()}, "
+          f"chunks of {chunk_days} days (overlap {overlap_days}), "
+          f"tickers {len(tickers)}")
 
     failures: list[str] = []
     total_fetched = 0
-    print(f"{'Ticker':<10} | {'Bars':>6} | {'First':<10} | {'Last':<10} | "
+    print(f"{'Ticker':<10} | {'Bars':>6} | {'First':<16} | {'Last':<16} | "
           f"{'Fetched':>7} | Status")
-    print("-" * 74)
+    print("-" * 84)
 
     for ticker in tickers:
         figi = available[ticker]
-        stats = load_daily_range(
+        stats = load_range(
             loader,
             figi=figi,
             ticker=ticker,
             start=start,
             end=end,
-            chunk_days=args.chunk_days,
-            overlap_days=args.overlap_days,
+            timeframe=timeframe,
+            chunk_days=chunk_days,
+            overlap_days=overlap_days,
         )
         total_fetched += stats.fetched
 
-        stored = history.get_candles(figi, Timeframe.D1)
+        stored = history.get_candles(figi, timeframe)
         if stored:
-            first = min(candle.open_time for candle in stored).date()
-            last = max(candle.open_time for candle in stored).date()
-            print(f"{ticker:<10} | {len(stored):>6} | {first} | {last} | "
+            first = min(candle.open_time for candle in stored)
+            last = max(candle.open_time for candle in stored)
+            print(f"{ticker:<10} | {len(stored):>6} | "
+                  f"{first.strftime('%Y-%m-%d %H:%M'):<16} | "
+                  f"{last.strftime('%Y-%m-%d %H:%M'):<16} | "
                   f"{stats.fetched:>7} | ok")
         else:
-            print(f"{ticker:<10} | {0:>6} | {'-':<10} | {'-':<10} | "
+            print(f"{ticker:<10} | {0:>6} | {'-':<16} | {'-':<16} | "
                   f"{stats.fetched:>7} | no candles")
 
         if not stats.ok or not stored:

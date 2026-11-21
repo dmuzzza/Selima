@@ -1,4 +1,4 @@
-"""Chunked daily loading: coverage of a boundary, idempotent inserts."""
+"""Chunked loading of any timeframe: coverage of a boundary, idempotent inserts."""
 
 from __future__ import annotations
 
@@ -7,7 +7,13 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from src.market_data.candle_loader import CandleLoader
-from src.market_data.daily_load import load_daily_range, plan_chunks
+from src.market_data.daily_load import (
+    DEFAULT_CHUNK_DAYS,
+    INTRADAY_CHUNK_DAYS,
+    default_chunk_settings,
+    load_range,
+    plan_chunks,
+)
 from src.market_data.models import Candle
 from src.market_data.timeframe import Timeframe
 
@@ -89,7 +95,7 @@ def test_load_fills_the_series_across_chunk_boundaries() -> None:
     broker = FakeBroker(candles)
     history = FakeHistory()
 
-    stats = load_daily_range(
+    stats = load_range(
         CandleLoader(history, broker),  # type: ignore[arg-type]
         figi="FIGI",
         ticker="TEST",
@@ -121,7 +127,7 @@ def test_second_run_does_not_duplicate_rows() -> None:
     history = FakeHistory()
     loader = CandleLoader(history, broker)  # type: ignore[arg-type]
 
-    first = load_daily_range(
+    first = load_range(
         loader,
         figi="FIGI",
         ticker="TEST",
@@ -131,7 +137,7 @@ def test_second_run_does_not_duplicate_rows() -> None:
         overlap_days=10,
     )
     rows_after_first = dict(history.rows)
-    second = load_daily_range(
+    second = load_range(
         loader,
         figi="FIGI",
         ticker="TEST",
@@ -153,7 +159,7 @@ def test_additive_load_keeps_bars_before_the_new_start() -> None:
     history = FakeHistory()
     loader = CandleLoader(history, broker)  # type: ignore[arg-type]
 
-    load_daily_range(
+    load_range(
         loader,
         figi="FIGI",
         ticker="TEST",
@@ -163,7 +169,7 @@ def test_additive_load_keeps_bars_before_the_new_start() -> None:
         overlap_days=10,
     )
     # A later request for a shorter, more recent range: nothing is deleted.
-    load_daily_range(
+    load_range(
         loader,
         figi="FIGI",
         ticker="TEST",
@@ -175,3 +181,55 @@ def test_additive_load_keeps_bars_before_the_new_start() -> None:
 
     assert len(history.rows) == len(candles)
     assert min(row.open_time for row in history.rows.values()) == START
+
+
+def test_default_chunk_settings_follow_the_documented_limits() -> None:
+    assert default_chunk_settings(Timeframe.D1) == (DEFAULT_CHUNK_DAYS, 10)
+    assert default_chunk_settings(Timeframe.W1) == (DEFAULT_CHUNK_DAYS, 10)
+    for timeframe in (Timeframe.M30, Timeframe.H1, Timeframe.H4):
+        assert default_chunk_settings(timeframe) == (INTRADAY_CHUNK_DAYS, 3)
+
+
+def test_intraday_chunk_stays_under_the_request_cap() -> None:
+    """A chunk must fit both the three-month range and the candle count cap.
+
+    The documented caps are 2400 candles for 1h and 700 for 4h
+    (`sdk_t_bank_docs/services/quotes/faq_marketdata.md`).
+    """
+    chunk_days, _ = default_chunk_settings(Timeframe.H1)
+    assert chunk_days * 24 <= 2400
+    chunk_days, _ = default_chunk_settings(Timeframe.H4)
+    assert chunk_days * 6 <= 700
+
+
+def test_intraday_load_writes_bars_under_its_own_timeframe() -> None:
+    candles = [
+        Candle(
+            open_time=START + timedelta(hours=index),
+            open=100.0,
+            high=100.0,
+            low=100.0,
+            close=100.0,
+            volume=1000,
+        )
+        for index in range(200 * 24)
+    ]
+    broker = FakeBroker(candles)
+    history = FakeHistory()
+
+    stats = load_range(
+        CandleLoader(history, broker),  # type: ignore[arg-type]
+        figi="FIGI",
+        ticker="TEST",
+        start=START,
+        end=START + timedelta(days=200),
+        timeframe=Timeframe.H1,
+    )
+
+    assert stats.ok
+    assert stats.chunks == 3  # 89 days per chunk with a 3-day overlap
+    assert len(history.rows) == len(candles)
+    assert {key[1] for key in history.rows} == {Timeframe.H1.value}
+    # Every request stays inside the documented three-month range.
+    for chunk_start, chunk_end in broker.requests:
+        assert chunk_end - chunk_start <= timedelta(days=89)

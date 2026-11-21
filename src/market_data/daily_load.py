@@ -1,10 +1,16 @@
-"""Daily candles from a fixed start date: fixed chunks, idempotent inserts.
+"""Candles of any timeframe from a fixed start date: fixed chunks, idempotent inserts.
 
-The documented range for `CANDLE_INTERVAL_DAY` is up to six years and at most
-2400 candles per request (`sdk_t_bank_docs/services/quotes/faq_marketdata.md`), so
-a series starting in 2020 is requested in pieces of three years. Neighbouring
-pieces overlap by a few days: a boundary bar then arrives twice, and the insert
-(`ON CONFLICT (figi, timeframe, open_time) DO UPDATE` in
+The file name is historical (it started with daily series); the loader serves
+every timeframe of `Timeframe`. The documented limits
+(`sdk_t_bank_docs/services/quotes/faq_marketdata.md`) are three months and at most
+2400 candles per request for `CANDLE_INTERVAL_HOUR` (700 for `CANDLE_INTERVAL_4_HOUR`),
+and six years with the same 2400 cap for `CANDLE_INTERVAL_DAY`. So a daily series
+starting in 2020 is requested in pieces of three years, and an hourly one in
+pieces of 89 days: 89 * 24 = 2136 bars stays under the count cap, and 89 days
+stays inside the three-month range.
+
+Neighbouring pieces overlap by a few days: a boundary bar then arrives twice, and
+the insert (`ON CONFLICT (figi, timeframe, open_time) DO UPDATE` in
 `HistoryManager._save_candles_to_db`) keeps one row for it. The overlap rules out
 a gap at the boundary, the conflict clause rules out a duplicate.
 
@@ -23,6 +29,18 @@ from src.market_data.timeframe import Timeframe
 
 DEFAULT_CHUNK_DAYS = 1095  # three years: half of the documented six-year range
 DEFAULT_OVERLAP_DAYS = 10  # a boundary bar must arrive in both neighbouring chunks
+
+# Intraday requests are limited to three months, and 4h to 700 candles:
+# 89 days gives 534 bars at 4h and 2136 at 1h, so both stay under the cap.
+INTRADAY_CHUNK_DAYS = 89
+INTRADAY_OVERLAP_DAYS = 3  # three days of overlap: 18 bars at 4h, 72 at 1h
+
+
+def default_chunk_settings(timeframe: Timeframe) -> tuple[int, int]:
+    """`(chunk_days, overlap_days)` for a timeframe, from the documented limits."""
+    if timeframe in (Timeframe.D1, Timeframe.W1):
+        return DEFAULT_CHUNK_DAYS, DEFAULT_OVERLAP_DAYS
+    return INTRADAY_CHUNK_DAYS, INTRADAY_OVERLAP_DAYS
 
 
 class PeriodLoader(Protocol):
@@ -98,23 +116,31 @@ class LoadStats:
         }
 
 
-def load_daily_range(
+def load_range(
     loader: PeriodLoader,
     *,
     figi: str,
     ticker: str,
     start: datetime,
     end: datetime,
-    chunk_days: int = DEFAULT_CHUNK_DAYS,
-    overlap_days: int = DEFAULT_OVERLAP_DAYS,
+    timeframe: Timeframe = Timeframe.D1,
+    chunk_days: int | None = None,
+    overlap_days: int | None = None,
 ) -> LoadStats:
-    """Load daily candles piece by piece; one failed piece does not stop the rest.
+    """Load candles piece by piece; one failed piece does not stop the rest.
 
     `fetched` counts candles returned by the API, overlap included, so it is
     normally larger than the number of stored rows. The stored count is read back
-    from the database by the caller.
+    from the database by the caller. Chunk and overlap default to the documented
+    limits of the timeframe; a caller may override them for a special case.
     """
-    chunks = plan_chunks(start, end, chunk_days=chunk_days, overlap_days=overlap_days)
+    default_chunk, default_overlap = default_chunk_settings(timeframe)
+    chunks = plan_chunks(
+        start,
+        end,
+        chunk_days=chunk_days if chunk_days is not None else default_chunk,
+        overlap_days=overlap_days if overlap_days is not None else default_overlap,
+    )
     fetched = 0
     errors: list[str] = []
 
@@ -122,7 +148,7 @@ def load_daily_range(
         try:
             loaded, _ = loader.load_period(
                 figi=figi,
-                timeframe=Timeframe.D1,
+                timeframe=timeframe,
                 start_date=chunk_start,
                 end_date=chunk_end,
                 verbose=False,

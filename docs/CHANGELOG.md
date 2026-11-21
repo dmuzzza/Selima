@@ -7,6 +7,18 @@
 
 ### Changed
 
+- **Загрузчик истории работает с любым ТФ (T2-26, H2a):**
+  `src/market_data/daily_load.py` — `load_daily_range()` переименован в
+  `load_range()` и получил параметр `timeframe`; `default_chunk_settings()` берёт
+  размер чанка и перекрытие из документированных лимитов
+  (`sdk_t_bank_docs/services/quotes/faq_marketdata.md`): 1d/1w — 3 года и 10 дней,
+  1h/4h/30m — 89 дней и 3 дня (2136 баров на 1h и 534 на 4h — под лимитами 2400 и
+  700). `scripts/load_daily_history.py` → `scripts/load_history.py` с
+  `--timeframe` (по умолчанию `1d`), `--chunk-days`/`--overlap-days` переопределяют
+  дефолт. Тесты: 8 в `tests/test_daily_load.py` (+3: дефолты по ТФ, чанк под
+  лимитом запроса, загрузка 1h пишет бары в свой ТФ). Инварианты ADR-036
+  сохранены: фиксированный старт, upsert, аддитивность, перекрытие на стыке.
+
 - **H1 закрыта как `underpowered` (T2-26, ADR-033 п. 18):** point-in-time даты
   объявления дивиденда на доступных данных нет. `declared_date` T-Invest с 2023
   года равен `last_buy_date` ± 1 день (сверено с раскрытиями: SBER за 2024 —
