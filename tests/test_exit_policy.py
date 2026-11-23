@@ -49,8 +49,9 @@ def test_shipped_config_resolves_dual_ma_per_ticker():
 
     assert policy.tp_percent == pytest.approx(2.3)
     assert policy.sl_percent == pytest.approx(2.2)
-    assert policy.source == "tp_sl.json:4h/SBER"
-    assert policy.fingerprint is not None
+    described = policy.describe()
+    assert described["source"] == "tp_sl.json:4h/SBER"
+    assert described["tp_sl_version"] is not None
 
 
 def test_shipped_config_resolves_sma_per_timeframe():
@@ -95,8 +96,9 @@ def test_explicit_config_wins_over_the_file():
     )
 
     assert (policy.tp_percent, policy.sl_percent) == (9.0, 4.0)
-    assert policy.source == "config"
-    assert policy.fingerprint is None
+    described = policy.describe()
+    assert described["source"] == "config"
+    assert described["tp_sl_version"] is None
 
 
 def test_half_a_pair_is_rejected():
