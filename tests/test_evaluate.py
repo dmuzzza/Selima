@@ -288,6 +288,10 @@ def report(
     warning: str | None = None,
     exit_policy: dict | None = None,
     costs: dict | None = None,
+    tp_penalty: object | None = "default",
+    heatmap_status: str = "no_plateau",
+    heatmap_plateau: bool | None = False,
+    full_commission=None,
 ) -> EvaluateReport:
     outcome = Outcome(
         status=UNDERPOWERED,
@@ -306,12 +310,15 @@ def report(
         pool=interval(2.66, -10.21, 16.44),
         development=interval(-13.29, -42.45, 20.23, trades=402),
         costs_doubled=interval(-6.47, -19.53, 7.4),
-        tp_penalty=interval(0.72, -12.08, 13.52),
+        tp_penalty=(
+            interval(0.72, -12.08, 13.52) if tp_penalty == "default" else tp_penalty  # type: ignore[arg-type]
+        ),
+        full_commission=full_commission,
         without_best=interval(-0.16, -13.77, 14.16, trades=1626),
         base_status=INCONCLUSIVE,
         null_test="ok",
-        heatmap_status="no_plateau",
-        heatmap_plateau=False,
+        heatmap_status=heatmap_status,
+        heatmap_plateau=heatmap_plateau,
         tradable=True,
         dividend_coverage={"confirmed": 20},
         ideas_used=0,
@@ -421,6 +428,23 @@ def test_assumptions_name_the_commission_mode_and_the_costs_version():
     assert "label NET" in line
     assert "- costs spread 2.0 / slippage 3.0 bps: GAZP, SBER" in text
     assert "- costs spread 6.0 / slippage 8.0 bps: AFLT" in text
+
+
+def test_bar_rule_report_says_the_tp_penalty_is_not_checked():
+    text = render_report(
+        report(tp_penalty=None, heatmap_status="not_applicable", heatmap_plateau=None)
+    )
+
+    assert "TP penalty        not checked (exits are a bar rule)" in text
+    assert "plateau not checked (exits are a bar rule, ADR-038)" in text
+
+
+def test_full_commission_line_is_printed_and_labelled():
+    text = render_report(report(full_commission=interval(-7.34, -19.21, 4.53)))
+
+    line = next(row for row in text.splitlines() if row.startswith("full commission"))
+    assert "-7.34 bps" in line
+    assert "CI95 [-19.21; +4.53]" in line
 
 
 # ── journal git state ──────────────────────────────────────────────────────

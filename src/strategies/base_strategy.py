@@ -739,6 +739,9 @@ class BaseStrategy(ABC):
             exit_time=trade.exit_time,
             is_long=trade.is_long(),
             own_funds=own_funds if own_funds is not None else trade.quantity,
+            # Config override for informational runs (e.g. charging the commission
+            # on both sides); None keeps the module-level COMMISSION_MODE.
+            mode=self.config.get("commission_mode"),
         )
         trade.commission_open = fees.open
         trade.commission_close = fees.close

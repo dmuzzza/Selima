@@ -99,13 +99,22 @@ def load_instruments(path: Path) -> dict[str, dict]:
     return {i["ticker"].upper(): i for i in data.get("instruments", [])}
 
 
-def _strategy_config(strategy_code: str, ticker: str, costs: CostModel, config) -> dict:
+def _strategy_config(
+    strategy_code: str,
+    ticker: str,
+    costs: CostModel,
+    config,
+    overrides: dict | None = None,
+) -> dict:
     """Parameters for one run, with the exit mode deciding what may be passed.
 
     A `by_rule` strategy must not receive `tp_percent`/`sl_percent`: the pair
     would replace the bar rule, and `resolve_exit_policy` treats that as a
     conflict. Dropping the pair here is the documented behaviour of the mode,
     not a silent fallback: the mode is read from `config/tp_sl.json`.
+
+    `overrides` exists for informational runs that must not change the decision
+    inputs, e.g. charging the transaction commission on both sides.
     """
     parameters = dict(config.parameters.describe())
     if load_exit_policies().mode_for(strategy_code) == "by_rule":
@@ -116,17 +125,25 @@ def _strategy_config(strategy_code: str, ticker: str, costs: CostModel, config) 
         "costs": costs,
         "initial_balance": config.initial_balance,
         **parameters,
+        **(overrides or {}),
     }
 
 
-def build_runner(strategy_code: str, timeframe: str, ticker: str, costs: CostModel, config):
+def build_runner(
+    strategy_code: str,
+    timeframe: str,
+    ticker: str,
+    costs: CostModel,
+    config,
+    overrides: dict | None = None,
+):
     """Fresh strategy per run: fixed parameters, own balance, no shared state."""
 
     def runner(candles: list[Candle]) -> list[Trade]:
         strategy = StrategyFactory.create(
             strategy_code,
             timeframe,
-            config=_strategy_config(strategy_code, ticker, costs, config),
+            config=_strategy_config(strategy_code, ticker, costs, config, overrides),
         )
         return strategy.run(candles)["trades"]
 
@@ -166,6 +183,7 @@ def run_pool(
     trade_start: datetime | None = None,
     trade_end: datetime | None = None,
     ex_bars_by_ticker: dict[str, tuple] | None = None,
+    overrides: dict | None = None,
 ) -> list[PooledTrade]:
     """Run every ticker and pool closed trades, optionally filtered by entry time."""
     runs: dict[str, list[Trade]] = {}
@@ -173,7 +191,9 @@ def run_pool(
     for ticker, candles in candles_by_ticker.items():
         if not candles:
             continue
-        trades = build_runner(strategy, timeframe, ticker, costs_for(ticker), config)(candles)
+        trades = build_runner(
+            strategy, timeframe, ticker, costs_for(ticker), config, overrides
+        )(candles)
         if trade_start is not None:
             trades = [trade for trade in trades if trade.entry_time >= trade_start]
         if trade_end is not None:

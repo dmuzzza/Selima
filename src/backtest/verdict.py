@@ -193,6 +193,10 @@ class VerdictInputs:
     null_test: str = NULL_MISSING
     heatmap_status: str = "missing"
     heatmap_plateau: bool | None = None
+    # Exits are a bar rule, so a percentage grid and a TP penalty cannot test
+    # anything: all cells would be the same run. Gates C2 and C5 are then
+    # `not checked`, never `passed` (ADR-038).
+    by_rule_exits: bool = False
     tradable: bool = True
     gap_verdict_changed: bool = False
     dividend_verdict_changed: bool = False
@@ -217,6 +221,7 @@ class VerdictInputs:
             "null_test": self.null_test,
             "heatmap_status": self.heatmap_status,
             "heatmap_plateau": self.heatmap_plateau,
+            "by_rule_exits": self.by_rule_exits,
             "tradable": self.tradable,
             "gap_verdict_changed": self.gap_verdict_changed,
             "dividend_verdict_changed": self.dividend_verdict_changed,
@@ -391,7 +396,12 @@ def _fragile_gates(
                 "instrument",
             )
         )
-    if inputs.heatmap_plateau is None:
+    if inputs.by_rule_exits:
+        # A percentage grid over a bar-rule strategy scores the same run in every
+        # cell, so a "plateau" would be an artefact. Skipping is not passing: the
+        # replacement criterion is recorded in ADR-038 before `--unseal`.
+        pass
+    elif inputs.heatmap_plateau is None:
         hits.append(GateHit("C2", "heatmap status is missing"))
     elif not inputs.heatmap_plateau:
         hits.append(
@@ -423,7 +433,11 @@ def _fragile_gates(
                     f"({floor:+.2f} bps): the result does not carry over",
                 )
             )
-    if inputs.tp_penalty is None:
+    if inputs.by_rule_exits:
+        # No take profit exists, so a TP penalty measures nothing: it would be
+        # the base run again. Skipped, not passed (ADR-038).
+        pass
+    elif inputs.tp_penalty is None:
         hits.append(GateHit("C5", "tp_penalty run is missing"))
     elif not inputs.tp_penalty.positive:
         hits.append(
@@ -482,6 +496,10 @@ def _flags(inputs: VerdictInputs, thresholds: VerdictThresholds) -> dict:
         "n_trials": (
             inputs.n_trials if inputs.n_trials is not None else thresholds.n_trials
         ),
+        # Skipped gates are named here so a reader cannot take them for passed.
+        "gates_not_checked": (
+            ["C2 (percentage grid)", "C5 (TP penalty)"] if inputs.by_rule_exits else []
+        ),
     }
 
 
@@ -509,6 +527,11 @@ def render_markdown(result: VerdictResult) -> str:
         lines.append("")
         for reason in result.reasons:
             lines.append(f"- **{reason.code}** — {reason.message}")
+    elif inputs.by_rule_exits:
+        lines.append(
+            "No gate triggered. C2 and C5 were **not checked** (the exits are a bar "
+            "rule), so this is not a statement that every gate passed."
+        )
     else:
         lines.append("All gates passed.")
     lines.append("")
@@ -536,7 +559,12 @@ def render_markdown(result: VerdictResult) -> str:
     lines.append("## Checks")
     lines.append("")
     lines.append(f"- **null test**: `{inputs.null_test}`")
-    lines.append(f"- **heatmap at the chosen TP/SL**: `{inputs.heatmap_status}`")
+    heatmap = (
+        "not checked: exits are a bar rule (ADR-038)"
+        if inputs.by_rule_exits
+        else f"`{inputs.heatmap_status}`"
+    )
+    lines.append(f"- **heatmap at the chosen TP/SL**: {heatmap}")
     lines.append(f"- **tradable**: {inputs.tradable}")
     for label, value in result.flags.items():
         lines.append(f"- **{label}**: {value}")

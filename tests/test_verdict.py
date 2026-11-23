@@ -320,9 +320,57 @@ def test_tp_penalty_containing_zero_is_fragile():
 
 def test_missing_sensitivity_runs_are_fragile():
     result = evaluate_verdict(inputs(costs_doubled=None, tp_penalty=None), THRESHOLDS)
-
     assert result.status == FRAGILE
     assert codes(result) == ["C3", "C5"]
+
+
+# ── bar-rule exits: C2 and C5 are skipped, not passed (ADR-038) ─────────────
+
+
+def test_bar_rule_exits_skip_c2_and_c5_instead_of_failing_them():
+    result = evaluate_verdict(
+        inputs(
+            by_rule_exits=True,
+            heatmap_status="not_applicable",
+            heatmap_plateau=None,
+            tp_penalty=None,
+        ),
+        THRESHOLDS,
+    )
+
+    assert result.status == WORKS
+    assert codes(result) == []
+    assert result.flags["gates_not_checked"] == [
+        "C2 (percentage grid)",
+        "C5 (TP penalty)",
+    ]
+
+
+def test_skipped_gates_are_named_in_the_report():
+    result = evaluate_verdict(
+        inputs(by_rule_exits=True, heatmap_status="not_applicable", heatmap_plateau=None),
+        THRESHOLDS,
+    )
+    text = render_markdown(result)
+
+    assert "not checked: exits are a bar rule" in text
+    assert "All gates passed." not in text
+    assert "C2 (percentage grid)" in text
+
+
+def test_bar_rule_exits_do_not_disable_the_other_gates():
+    result = evaluate_verdict(
+        inputs(
+            by_rule_exits=True,
+            heatmap_status="not_applicable",
+            heatmap_plateau=None,
+            costs_doubled=interval(net=-3.0, low=-8.0, high=-0.5),
+        ),
+        THRESHOLDS,
+    )
+
+    assert result.status == FRAGILE
+    assert codes(result) == ["C3"]
 
 
 def test_fragile_reports_every_triggered_gate():

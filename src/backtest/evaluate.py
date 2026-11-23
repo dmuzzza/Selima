@@ -54,6 +54,10 @@ from src.market_data.models import Candle
 # failure of the idea, and the report must say exactly that (ADR-032).
 UNDERPOWERED = "underpowered"
 
+# Heatmap status for a bar-rule strategy: a percentage grid would score the same
+# run in every cell, so the check is skipped rather than passed (ADR-038).
+NOT_APPLICABLE = "not_applicable"
+
 DEFAULT_TARGET_EDGE_BPS = 10.0
 DEFAULT_POWER = 0.80
 DEFAULT_SCREENING_ALPHA = 0.20
@@ -492,7 +496,9 @@ class EvaluateReport:
     pool: IntervalResult
     development: IntervalResult
     costs_doubled: IntervalResult
-    tp_penalty: IntervalResult
+    # `None` for a bar-rule strategy: there is no take profit to penalise, so a
+    # TP-penalty run would repeat the base run (ADR-038).
+    tp_penalty: IntervalResult | None
     without_best: IntervalResult | None
     base_status: str
     null_test: str
@@ -522,6 +528,10 @@ class EvaluateReport:
     # environment, so a run must print it: a different mode changes every bps
     # silently (ADR-017, T2-7a).
     costs: Mapping[str, object] | None = None
+    # Same pool with the transaction commission charged on both sides. H2a is
+    # long-only and runs under SHORT_ONLY, which charges it nothing; this line
+    # says whether the result survives a full commission.
+    full_commission: IntervalResult | None = None
 
 
 def _line(label: str, value: IntervalResult, level: str = "CI95") -> str:
@@ -616,7 +626,12 @@ def render_report(report: EvaluateReport) -> str:
     lines.append(_line("pool (before sealed)", report.pool))
     lines.append(_line("development", report.development))
     lines.append(_line("costs x2", report.costs_doubled))
-    lines.append(_line("TP penalty", report.tp_penalty))
+    if report.full_commission is not None:
+        lines.append(_line("full commission", report.full_commission))
+    if report.tp_penalty is not None:
+        lines.append(_line("TP penalty", report.tp_penalty))
+    else:
+        lines.append("TP penalty        not checked (exits are a bar rule)")
     if report.without_best is not None:
         lines.append(_line("without best", report.without_best))
     if report.sealed_accessed:
@@ -655,6 +670,8 @@ def render_report(report: EvaluateReport) -> str:
         if report.heatmap_plateau is None
         else f"{report.heatmap_status} ({'plateau' if report.heatmap_plateau else 'no plateau'})"
     )
+    if report.heatmap_status == NOT_APPLICABLE:
+        plateau = "not checked (exits are a bar rule, ADR-038)"
     lines.append(
         f"null {report.null_test} | plateau {plateau} | tradable {report.tradable} "
         f"| base verdict {report.base_status}"

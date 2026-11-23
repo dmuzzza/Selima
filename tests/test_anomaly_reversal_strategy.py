@@ -288,3 +288,49 @@ def test_run_pool_matches_a_direct_run() -> None:
     assert sum(len(trades) for trades in direct.values()) > 0
     # The rule, not the portfolio percentages: no TP exits can appear here.
     assert {item.trade.exit_reason for item in pooled} <= {"TIME", "SL", "SL_CLOSE"}
+
+
+def test_full_commission_override_charges_exactly_two_sides() -> None:
+    """The informational run must charge 0.05% per side, not change the trades."""
+    from types import SimpleNamespace
+
+    from config.commissions import COMMISSION_MODE, TRANSACTION_COMMISSION_PERCENT
+    from scripts.verdict import run_pool
+    from src.backtest.costs import BpsCosts
+
+    assert COMMISSION_MODE != "ALL", "the environment already charges both sides"
+    candles_by_ticker = {}
+    for name in ("AAA", "BBB"):
+        candles = series(days=20)
+        for day, hour_index in ((3, 2), (5, 5), (8, 3), (12, 2)):
+            shock(candles, day * 9 + hour_index)
+        candles_by_ticker[name] = candles
+
+    def pooled(overrides=None):
+        return run_pool(
+            candles_by_ticker,
+            strategy="anomaly_reversal",
+            timeframe="1h",
+            config=_portfolio_config(),
+            costs_for=lambda ticker: BpsCosts(),
+            thresholds=SimpleNamespace(gap_threshold_percent=5.0),
+            overrides=overrides,
+        )
+
+    base = pooled()
+    charged = pooled({"commission_mode": "ALL"})
+
+    # Same trades, same prices: only the commission changes.
+    assert [item.trade.exit_reason for item in base] == [
+        item.trade.exit_reason for item in charged
+    ]
+    assert [item.trade.entry_price for item in base] == [
+        item.trade.entry_price for item in charged
+    ]
+
+    expected_bps = 2.0 * TRANSACTION_COMMISSION_PERCENT * 100.0
+    for cheap, full in zip(base, charged, strict=True):
+        assert cheap.trade.commission_total == pytest.approx(0.0)
+        assert full.trade.commission_total > 0.0
+        # 0.05% per side on a fully covered long, i.e. 10 bps of the position.
+        assert full.bps - cheap.bps == pytest.approx(-expected_bps, rel=0.02)

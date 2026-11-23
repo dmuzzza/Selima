@@ -30,6 +30,7 @@ import sys
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -64,6 +65,7 @@ from src.backtest.dividends import (  # noqa: E402
     years_from_candles,
 )
 from src.backtest.evaluate import (  # noqa: E402
+    NOT_APPLICABLE,
     EvaluateReport,
     IccReport,
     IccScenario,
@@ -1096,6 +1098,9 @@ def main(argv: list[str] | None = None) -> int:
     ).describe()
 
     logger.info("Pool: fit window")
+    exit_policy_description = _resolved_policy_description(args.strategy, timeframe_name)
+    by_rule = (exit_policy_description or {}).get("mode") == "by_rule"
+    costs_description = _costs_description(costs_config, tickers)
     pooled_fit = run_pool(
         fit,
         strategy=args.strategy,
@@ -1147,16 +1152,38 @@ def main(argv: list[str] | None = None) -> int:
     doubled_interval = interval(pooled_doubled, pool_thresholds)
 
     logger.info("Pool: TP penalty")
-    pooled_penalty = run_pool(
+    if by_rule:
+        # No take profit exists: a TP-penalty run would repeat the base run.
+        # Reported as `not checked`, never as passed (ADR-038).
+        penalty_interval = None
+        logger.info("TP penalty skipped: exits are a bar rule")
+    else:
+        pooled_penalty = run_pool(
+            full,
+            strategy=args.strategy,
+            timeframe=timeframe_name,
+            config=portfolio,
+            costs_for=tp_penalty_costs(costs_config, verdict_thresholds.tp_penalty_bps),
+            thresholds=pool_thresholds,
+            ex_bars_by_ticker=ex_bars,
+        )
+        penalty_interval = interval(pooled_penalty, pool_thresholds)
+
+    logger.info("Pool: full transaction commission")
+    # Informational only: the decision inputs above stay as they are. A long-only
+    # strategy under SHORT_ONLY pays no transaction commission, so this line says
+    # whether the result survives a charge on both sides (ADR-038).
+    pooled_full_commission = run_pool(
         full,
         strategy=args.strategy,
         timeframe=timeframe_name,
         config=portfolio,
-        costs_for=tp_penalty_costs(costs_config, verdict_thresholds.tp_penalty_bps),
+        costs_for=costs_config.for_ticker,
         thresholds=pool_thresholds,
         ex_bars_by_ticker=ex_bars,
+        overrides={"commission_mode": "ALL"},
     )
-    penalty_interval = interval(pooled_penalty, pool_thresholds)
+    full_commission_interval = interval(pooled_full_commission, pool_thresholds)
 
     variants = leave_one_out_variants(
         pooled_full, thresholds=pool_thresholds, tickers=tuple(tickers)
@@ -1176,18 +1203,30 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     logger.info("Heatmap around the traded cell")
-    tp_values = grid_around(portfolio.parameters.tp_percent, args.grid_step, args.grid_steps)
-    sl_values = grid_around(portfolio.parameters.sl_percent, args.grid_step, args.grid_steps)
-    _, heatmap_verdict = pool_heatmap(
-        fit,
-        strategy=args.strategy,
-        timeframe=timeframe_name,
-        config=portfolio,
-        costs_config=costs_config,
-        tp_values=tp_values,
-        sl_values=sl_values,
-        heatmap_thresholds=heatmap_thresholds,
-    )
+    if by_rule:
+        # Every cell of a percentage grid would score the same bar-rule run, so a
+        # "plateau" here is an artefact of the grid, not stability (ADR-038).
+        tp_values: list[float] = []
+        sl_values: list[float] = []
+        heatmap_verdict = SimpleNamespace(
+            status=NOT_APPLICABLE, is_plateau=None, describe=lambda: {"status": NOT_APPLICABLE}
+        )
+        logger.info("Heatmap skipped: exits are a bar rule")
+    else:
+        tp_values = grid_around(portfolio.parameters.tp_percent, args.grid_step, args.grid_steps)
+        sl_values = grid_around(
+            portfolio.parameters.sl_percent, args.grid_step, args.grid_steps
+        )
+        _, heatmap_verdict = pool_heatmap(
+            fit,
+            strategy=args.strategy,
+            timeframe=timeframe_name,
+            config=portfolio,
+            costs_config=costs_config,
+            tp_values=tp_values,
+            sl_values=sl_values,
+            heatmap_thresholds=heatmap_thresholds,
+        )
 
     logger.info("Null test")
     null_result = null_test(
@@ -1219,9 +1258,6 @@ def main(argv: list[str] | None = None) -> int:
         n_trials=n_trials,
     )
 
-    exit_policy_description = _resolved_policy_description(args.strategy, timeframe_name)
-    costs_description = _costs_description(costs_config, tickers)
-
     verdict_inputs = VerdictInputs(
         pool=pool_interval,
         oos=holdout_interval,
@@ -1231,6 +1267,7 @@ def main(argv: list[str] | None = None) -> int:
         null_test=null_result.verdict,
         heatmap_status=heatmap_verdict.status,
         heatmap_plateau=heatmap_verdict.is_plateau,
+        by_rule_exits=by_rule,
         tradable=all(costs_config.for_ticker(ticker).is_tradable for ticker in tickers),
         best_ticker=pool_summary.best_ticker,
         best_contribution_percent=pool_summary.best_contribution_percent,
@@ -1309,6 +1346,7 @@ def main(argv: list[str] | None = None) -> int:
         development=holdout_interval,
         costs_doubled=doubled_interval,
         tp_penalty=penalty_interval,
+        full_commission=full_commission_interval,
         without_best=without_best_interval,
         base_status=base.status,
         null_test=null_result.verdict,
@@ -1357,7 +1395,10 @@ def main(argv: list[str] | None = None) -> int:
             "pool": pool_interval.describe(),
             "development": holdout_interval.describe(),
             "costs_doubled": doubled_interval.describe(),
-            "tp_penalty": penalty_interval.describe(),
+            "tp_penalty": (
+                penalty_interval.describe() if penalty_interval is not None else None
+            ),
+            "full_commission": full_commission_interval.describe(),
             "without_best": (
                 without_best_interval.describe() if without_best_interval is not None else None
             ),
