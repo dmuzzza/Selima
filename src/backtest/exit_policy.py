@@ -40,6 +40,15 @@ class MissingExitPolicyError(LookupError):
     """No TP/SL configured for a strategy/timeframe/ticker combination."""
 
 
+class ExitPolicyConflictError(ValueError):
+    """An explicit percentage pair was given for a strategy that exits by rule.
+
+    Neither side wins silently: percentages would replace the frozen bar rule
+    (H2a, ADR-038), and dropping the caller's explicit values without a word is
+    the same silent fallback in the other direction.
+    """
+
+
 class ExitPolicy(Protocol):
     """How take profit and stop loss levels are derived from an entry price."""
 
@@ -168,6 +177,14 @@ class ExitPolicyConfig:
         """`version+sha12`, the same shape as `costs_version`."""
         return f"{self.version}+{self.sha256[:12]}"
 
+    def mode_for(self, strategy_code: str) -> str | None:
+        """Exit mode of a strategy (`by_ticker`/`by_timeframe`/`by_rule`), or None."""
+        block = self.strategies.get(strategy_code)
+        if block is None:
+            return None
+        mode = block.get("mode")
+        return str(mode) if mode is not None else None
+
     def for_strategy(
         self, strategy_code: str, timeframe: str, ticker: str | None
     ) -> ExitPolicy:
@@ -293,6 +310,16 @@ def clear_exit_policy_cache() -> None:
     _cache.clear()
 
 
+def _mode_for(strategy_code: str, path: Path | str) -> str | None:
+    """Exit mode from the config file, or None when there is no file/block."""
+    try:
+        return load_exit_policies(path).mode_for(strategy_code)
+    except FileNotFoundError:
+        # An explicit pair with no config file is a plain test/dry run, not a
+        # conflict: there is no rule to contradict.
+        return None
+
+
 def resolve_exit_policy(
     *,
     strategy_code: str,
@@ -309,8 +336,13 @@ def resolve_exit_policy(
        tests) — source `config`;
     2. `config/tp_sl.json` for `(strategy_code, timeframe, ticker)`.
 
+    A strategy whose config mode is `by_rule` cannot take an explicit pair: the
+    percentages would replace the frozen bar rule, so the combination is a
+    conflict rather than a silent priority in either direction (ADR-038).
+
     Raises:
         ValueError: only one of `tp_percent`/`sl_percent` was given.
+        ExitPolicyConflictError: an explicit pair was given for a `by_rule` strategy.
         MissingExitPolicyError: the file has no matching key.
     """
     settings = config or {}
@@ -323,6 +355,15 @@ def resolve_exit_policy(
                 "tp_percent and sl_percent must be set together "
                 f"(strategy '{strategy_code}', timeframe '{timeframe}'): "
                 f"tp={tp_percent}, sl={sl_percent}"
+            )
+        mode = _mode_for(strategy_code, path)
+        if mode == "by_rule":
+            raise ExitPolicyConflictError(
+                f"strategy '{strategy_code}' exits by rule in {path}, but an "
+                f"explicit tp/sl pair was given "
+                f"(tp={tp_percent}, sl={sl_percent}, timeframe '{timeframe}'): "
+                "percentages would replace the bar rule; drop the pair or "
+                "change the config mode, do not rely on either side winning"
             )
         return PercentExitPolicy(
             float(tp_percent), float(sl_percent), source="config"

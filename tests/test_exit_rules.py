@@ -10,6 +10,7 @@ from src.backtest.costs import BpsCosts
 from src.backtest.exit_policy import (
     ByRuleExitPolicy,
     ExitPolicyConfig,
+    ExitPolicyConflictError,
     MissingExitPolicyError,
     PercentExitPolicy,
     clear_exit_policy_cache,
@@ -284,6 +285,34 @@ def test_shipped_config_resolves_anomaly_reversal_by_rule() -> None:
     assert isinstance(policy, ByRuleExitPolicy)
     assert isinstance(policy.exit_rule, TimeStopExitRule)
     assert policy.exit_rule.hold_bars == 3
+
+
+def test_an_explicit_pair_conflicts_with_a_by_rule_strategy() -> None:
+    """Neither side wins silently: percentages cannot replace the frozen rule."""
+    with pytest.raises(ExitPolicyConflictError, match="exits by rule"):
+        resolve_exit_policy(
+            strategy_code="anomaly_reversal",
+            timeframe="1h",
+            config={"tp_percent": 2.5, "sl_percent": 2.0},
+        )
+
+
+def test_the_conflict_does_not_affect_percent_strategies() -> None:
+    policy = resolve_exit_policy(
+        strategy_code="sma_crossover",
+        timeframe="1h",
+        config={"tp_percent": 9.0, "sl_percent": 4.0},
+    )
+
+    assert policy.describe()["mode"] == "percent"
+
+
+def test_mode_for_reports_the_configured_mode() -> None:
+    config = load_exit_policies()
+
+    assert config.mode_for("anomaly_reversal") == "by_rule"
+    assert config.mode_for("sma_crossover") == "by_timeframe"
+    assert config.mode_for("no_such_strategy") is None
 
 
 def test_anomaly_reversal_on_an_unlisted_timeframe_still_raises() -> None:

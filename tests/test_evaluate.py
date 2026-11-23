@@ -283,7 +283,11 @@ def test_unknown_base_status_is_an_error():
 # ── report ─────────────────────────────────────────────────────────────────
 
 
-def report(recorded: bool = True, warning: str | None = None) -> EvaluateReport:
+def report(
+    recorded: bool = True,
+    warning: str | None = None,
+    exit_policy: dict | None = None,
+) -> EvaluateReport:
     outcome = Outcome(
         status=UNDERPOWERED,
         reasons=("MDE 27.0 bps > target 10 bps; the sample cannot see the edge we need",),
@@ -321,6 +325,7 @@ def report(recorded: bool = True, warning: str | None = None) -> EvaluateReport:
         sealed_accessed=False,
         recorded=recorded,
         journal_warning=warning,
+        exit_policy=exit_policy,
     )
 
 
@@ -365,6 +370,34 @@ def test_report_names_a_number_in_what_would_change_the_verdict():
 def test_journal_warning_is_printed():
     text = render_report(report(warning="journal: 1 uncommitted row(s)"))
     assert "1 uncommitted row(s)" in text
+
+
+def test_assumptions_print_the_rule_not_percentages_for_by_rule():
+    policy = {
+        "mode": "by_rule",
+        "rule": {
+            "rule": "time_stop",
+            "hold_bars": 3,
+            "wait_bars_after_exit": 1,
+        },
+        "source": "config",
+        "tp_sl_version": "2+abcdef123456",
+    }
+    text = render_report(report(exit_policy=policy))
+    line = next(row for row in text.splitlines() if row.startswith("- exit policy:"))
+    assert "by_rule" in line
+    assert "rule=time_stop" in line
+    assert "hold_bars=3" in line
+    assert "wait_bars_after_exit=1" in line
+    assert "tp_sl_version 2+abcdef123456" in line
+    assert "tp=" not in line and "sl=" not in line
+
+
+def test_assumptions_print_percentages_for_a_percent_policy():
+    policy = {"mode": "by_timeframe", "tp_percent": 2.5, "sl_percent": 2.0, "tp_sl_version": "2+x"}
+    text = render_report(report(exit_policy=policy))
+    line = next(row for row in text.splitlines() if row.startswith("- exit policy:"))
+    assert "percent tp=2.5 sl=2.0" in line
 
 
 # ── journal git state ──────────────────────────────────────────────────────

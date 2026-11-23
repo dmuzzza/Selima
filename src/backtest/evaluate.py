@@ -515,6 +515,9 @@ class EvaluateReport:
     journal_warning: str | None = None
     portfolio_fingerprint: str = "defaults"
     evaluate_fingerprint: str = "defaults"
+    # Exit policy actually used. Printed in Assumptions so a verdict cannot be
+    # mistaken for a different strategy (a by_rule run must not read as percent).
+    exit_policy: Mapping[str, object] | None = None
 
 
 def _line(label: str, value: IntervalResult, level: str = "CI95") -> str:
@@ -522,6 +525,29 @@ def _line(label: str, value: IntervalResult, level: str = "CI95") -> str:
         f"{label:<18} {value.trades:>5} trades  {value.net_bps:+7.2f} bps  "
         f"{level} [{value.ci_low:+.2f}; {value.ci_high:+.2f}]"
     )
+
+
+def _describe_exit_policy(policy: Mapping[str, object]) -> str:
+    """One line naming the exit rule and the config version, not just numbers."""
+    mode = str(policy.get("mode", "unknown"))
+    version = policy.get("tp_sl_version")
+    version_text = f"tp_sl_version {version}" if version else "tp_sl_version unknown"
+    if mode == "by_rule":
+        rule = policy.get("rule")
+        detail = ""
+        if isinstance(rule, Mapping):
+            parts = [
+                f"{key}={rule[key]}"
+                for key in ("rule", "hold_bars", "wait_bars_after_exit")
+                if key in rule
+            ]
+            detail = " " + ", ".join(parts) if parts else ""
+        return f"by_rule{detail} | {version_text}"
+    tp_percent = policy.get("tp_percent")
+    sl_percent = policy.get("sl_percent")
+    if tp_percent is not None and sl_percent is not None:
+        return f"percent tp={tp_percent} sl={sl_percent} | {version_text}"
+    return f"{mode} | {version_text}"
 
 
 def render_report(report: EvaluateReport) -> str:
@@ -619,6 +645,8 @@ def render_report(report: EvaluateReport) -> str:
 
     lines.append("## Assumptions")
     lines.append("")
+    if report.exit_policy is not None:
+        lines.append(f"- exit policy: {_describe_exit_policy(report.exit_policy)}")
     for item in KNOWN_ASSUMPTIONS:
         lines.append(f"- {item}")
     lines.append("")

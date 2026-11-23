@@ -51,6 +51,7 @@ from src.backtest.dividends import (  # noqa: E402
     resolve_events,
     years_from_candles,
 )
+from src.backtest.exit_policy import load_exit_policies  # noqa: E402
 from src.backtest.heatmap import (  # noqa: E402
     CellStats,
     analyze_plateau_around,
@@ -98,6 +99,26 @@ def load_instruments(path: Path) -> dict[str, dict]:
     return {i["ticker"].upper(): i for i in data.get("instruments", [])}
 
 
+def _strategy_config(strategy_code: str, ticker: str, costs: CostModel, config) -> dict:
+    """Parameters for one run, with the exit mode deciding what may be passed.
+
+    A `by_rule` strategy must not receive `tp_percent`/`sl_percent`: the pair
+    would replace the bar rule, and `resolve_exit_policy` treats that as a
+    conflict. Dropping the pair here is the documented behaviour of the mode,
+    not a silent fallback: the mode is read from `config/tp_sl.json`.
+    """
+    parameters = dict(config.parameters.describe())
+    if load_exit_policies().mode_for(strategy_code) == "by_rule":
+        parameters.pop("tp_percent", None)
+        parameters.pop("sl_percent", None)
+    return {
+        "ticker": ticker,
+        "costs": costs,
+        "initial_balance": config.initial_balance,
+        **parameters,
+    }
+
+
 def build_runner(strategy_code: str, timeframe: str, ticker: str, costs: CostModel, config):
     """Fresh strategy per run: fixed parameters, own balance, no shared state."""
 
@@ -105,12 +126,7 @@ def build_runner(strategy_code: str, timeframe: str, ticker: str, costs: CostMod
         strategy = StrategyFactory.create(
             strategy_code,
             timeframe,
-            config={
-                "ticker": ticker,
-                "costs": costs,
-                "initial_balance": config.initial_balance,
-                **config.parameters.describe(),
-            },
+            config=_strategy_config(strategy_code, ticker, costs, config),
         )
         return strategy.run(candles)["trades"]
 

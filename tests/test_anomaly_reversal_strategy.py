@@ -222,3 +222,69 @@ def test_strategy_trades_match_the_counter() -> None:
     assert [t.raw_exit_price for t in trades] == pytest.approx(
         [t.exit_price for t in expected]
     )
+
+
+def _portfolio_config():
+    """Portfolio-shaped config with a percentage pair, as config/portfolio.json has."""
+    from types import SimpleNamespace
+
+    parameters = SimpleNamespace(
+        tp_percent=2.5,
+        sl_percent=2.0,
+        describe=lambda: {
+            "tp_percent": 2.5,
+            "sl_percent": 2.0,
+            "position_size_percent": 100.0,
+            "allow_short": True,
+        },
+    )
+    return SimpleNamespace(initial_balance=100_000.0, parameters=parameters)
+
+
+def test_run_pool_matches_a_direct_run() -> None:
+    """`evaluate` goes through run_pool: it must not swap the rule for percentages."""
+    from types import SimpleNamespace
+
+    from scripts.verdict import run_pool
+    from src.backtest.costs import BpsCosts
+
+    candles_by_ticker = {}
+    for name in ("AAA", "BBB"):
+        candles = series(days=20)
+        for day, hour_index in ((3, 2), (5, 5), (8, 3), (12, 2)):
+            shock(candles, day * 9 + hour_index)
+        candles_by_ticker[name] = candles
+
+    pooled = run_pool(
+        candles_by_ticker,
+        strategy="anomaly_reversal",
+        timeframe="1h",
+        config=_portfolio_config(),
+        costs_for=lambda ticker: BpsCosts(),
+        thresholds=SimpleNamespace(gap_threshold_percent=5.0),
+    )
+
+    def fingerprint(trade) -> tuple:
+        return (
+            trade.entry_time,
+            trade.entry_price,
+            trade.exit_time,
+            trade.exit_price,
+            trade.exit_reason,
+            trade.pnl_net,
+        )
+
+    direct = {
+        name: [fingerprint(trade) for trade in make_strategy().run(candles)["trades"]
+               if not trade.is_open()]
+        for name, candles in candles_by_ticker.items()
+    }
+    pooled_by_ticker = {
+        name: [fingerprint(item.trade) for item in pooled if item.ticker == name]
+        for name in candles_by_ticker
+    }
+
+    assert pooled_by_ticker == direct
+    assert sum(len(trades) for trades in direct.values()) > 0
+    # The rule, not the portfolio percentages: no TP exits can appear here.
+    assert {item.trade.exit_reason for item in pooled} <= {"TIME", "SL", "SL_CLOSE"}

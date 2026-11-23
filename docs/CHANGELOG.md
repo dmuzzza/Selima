@@ -7,6 +7,18 @@
 
 ### Fixed
 
+- **`evaluate`/`verdict` подменяли `by_rule` процентами TP/SL (ADR-038 поправка):**
+  `scripts/verdict.py::build_runner` передавал `tp_percent`/`sl_percent` из
+  `portfolio.parameters.describe()`, и `resolve_exit_policy` отдавал приоритет явной
+  паре — прогон `anomaly_reversal` дал бы процентные выходы вместо правила и другой
+  набор сделок. Теперь режим определяется по `config/tp_sl.json`: для `by_rule`
+  проценты не передаются, а явная пара вместе с `by_rule` бросает
+  `ExitPolicyConflictError` (тихого приоритета нет). Секция «Assumptions» отчёта
+  печатает правило и `tp_sl_version` вместо процентов; `extra_meta` снапшота несёт
+  `exit_policy`, `tp_percent`/`sl_percent` — только для процентных стратегий.
+  Тесты: `run_pool` совпадает с прямым прогоном по времени, ценам, причине выхода и
+  `pnl_net`; конфликт бросает ошибку; «Assumptions» для `by_rule` и для процентов.
+
 - **H2a: стоп исполнялся по закрытию вместо следующего открытия (T2-27,
   ADR-038 поправка):** модуль счёта ставил `exit_price = candles[exit_index].close`
   для всех выходов, включая стоп, хотя правило — «стоп решается по закрытию,

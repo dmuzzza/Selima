@@ -109,6 +109,11 @@ from src.backtest.event_study import (  # noqa: E402
     window_excess_bps,
     window_return_bps,
 )
+from src.backtest.exit_policy import (  # noqa: E402
+    ExitPolicyConflictError,
+    MissingExitPolicyError,
+    resolve_exit_policy,
+)
 from src.backtest.heatmap import (  # noqa: E402
     load_thresholds as load_heatmap_thresholds,
 )
@@ -918,6 +923,16 @@ def run_power_only(args: argparse.Namespace) -> int:
     return 0
 
 
+def _resolved_policy_description(strategy_code: str, timeframe: str) -> dict | None:
+    """Exit policy description for the report, or None when it is per ticker."""
+    try:
+        return resolve_exit_policy(strategy_code=strategy_code, timeframe=timeframe).describe()
+    except (MissingExitPolicyError, ExitPolicyConflictError):
+        # A per-ticker table needs a ticker; the run itself resolves per ticker
+        # and fails loudly if a key is absent, so the report just omits the line.
+        return None
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     logging.basicConfig(
@@ -1179,6 +1194,8 @@ def main(argv: list[str] | None = None) -> int:
         n_trials=n_trials,
     )
 
+    exit_policy_description = _resolved_policy_description(args.strategy, timeframe_name)
+
     verdict_inputs = VerdictInputs(
         pool=pool_interval,
         oos=holdout_interval,
@@ -1197,8 +1214,17 @@ def main(argv: list[str] | None = None) -> int:
             "timeframe": timeframe_name,
             "portfolio_version": portfolio.fingerprint,
             "tickers": len(tickers),
-            "tp_percent": portfolio.parameters.tp_percent,
-            "sl_percent": portfolio.parameters.sl_percent,
+            # Percentages belong to the portfolio file only when the strategy
+            # actually exits by them: a by_rule run must not carry them.
+            **(
+                {}
+                if (exit_policy_description or {}).get("mode") == "by_rule"
+                else {
+                    "tp_percent": portfolio.parameters.tp_percent,
+                    "sl_percent": portfolio.parameters.sl_percent,
+                }
+            ),
+            "exit_policy": exit_policy_description,
             "costs_version": f"{costs_config.version}+{costs_config.sha256[:12]}",
             "commissions": describe_commissions(),
             "dividends": f"{calendar.version}+{calendar.sha256[:12]}",
@@ -1279,6 +1305,7 @@ def main(argv: list[str] | None = None) -> int:
         journal_warning=journal_warning,
         portfolio_fingerprint=portfolio.fingerprint,
         evaluate_fingerprint=evaluate_thresholds.fingerprint,
+        exit_policy=exit_policy_description,
     )
 
     out_dir = Path(args.out_dir)

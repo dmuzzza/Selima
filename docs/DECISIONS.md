@@ -3344,8 +3344,41 @@ MTSS 143. Код счёта — `src/backtest/anomaly_reversal.py` и
 6. **Запрет live исполняется кодом.** `execute_live_trades` бросает
    `LiveNotSupportedError` с причиной; ни `scheduler.py`, ни
    `scheduler_notifier.py` стратегию не импортируют (проверяется тестом).
-   `CLEAN_SET` расширен: `src/backtest/anomaly_reversal.py`,
-   `src/backtest/exit_rules.py` (T1-7); `base_strategy.py` остаётся в долге.
+    `CLEAN_SET` расширен: `src/backtest/anomaly_reversal.py`,
+    `src/backtest/exit_rules.py` (T1-7); `base_strategy.py` остаётся в долге.
+
+**Поправка от 2026-11-23 (перед прогоном `evaluate`): конфликт политики, набор по хешу, `grid_cells`.**
+
+1. **Блокер: `by_rule` молча подменялся процентами.** `scripts/verdict.py::build_runner`
+   передавал в стратегию `tp_percent`/`sl_percent` из `portfolio.parameters.describe()`,
+   и `resolve_exit_policy` отдавал приоритет явной паре. Прогон `evaluate` дал бы
+   процентные TP/SL вместо правила и другой набор сделок. Исправлено с двух сторон:
+   - `build_runner` определяет режим по `config/tp_sl.json` и для `by_rule` проценты
+     не передаёт;
+   - `resolve_exit_policy` при явной паре `tp_percent`+`sl_percent` для стратегии и
+     ТФ с режимом `by_rule` бросает `ExitPolicyConflictError`. Тихого приоритета нет
+     ни у процентов, ни у правила.
+2. **Отчёт называет политику.** `EvaluateReport.exit_policy` заполняется из
+   `resolve_exit_policy(...).describe()`; секция «Assumptions» печатает
+   `by_rule rule=time_stop, hold_bars=3, wait_bars_after_exit=1 | tp_sl_version 2+…`,
+   а не пару процентов. `extra_meta` снапшота содержит `exit_policy`, а
+   `tp_percent`/`sl_percent` — только для процентных стратегий.
+3. **Тесты.** `run_pool` на `anomaly_reversal` даёт тот же набор сделок, что прямой
+   прогон стратегии (сверка по тикеру, времени, цене входа и выхода, причине и
+   `pnl_net`); явная пара вместе с `by_rule` бросает ошибку; «Assumptions» печатает
+   правило и версию, для процентной политики — проценты.
+4. **Набор тикеров фиксируется хешем.** Прогон — `--strategy anomaly_reversal
+   --timeframe 1h` на 20 тикерах `config/portfolio.json`; файл не переписывается,
+   его параметры выхода игнорируются явно (п. 1). `sha256(config/portfolio.json) =
+   d614b83be1d1e9850cc80d8dd5d1e74f50ff83b2133b6851755f8a30dc900b9a`. Изменение
+   файла после прогона делает набор другим.
+5. **`grid_cells = 10` — зафиксировано до прогона.** Информационные строки
+   робастности: ATR 2.0 и 3.0 — 2, объём ×1.0 и ×2.0 — 2, удержание 2 и 5 баров — 2,
+   без SL — 1, аналог на 4h — 1, ATR и медиана только по основной сессии — 1,
+   вариант B (вход на баре освобождения) — 1. Чувствительность самого `evaluate`
+   (издержки ×2 и ×3) в `grid_cells` не входит. Скрипт робастности запускается
+   только после вердикта.
+
 
 
 
