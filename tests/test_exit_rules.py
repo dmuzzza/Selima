@@ -50,8 +50,8 @@ def simple_pnl(trade, balance: float) -> None:
     trade.pnl_percent = pnl / trade.quantity * 100.0
 
 
-def signal(index: int, *, stop: float | None = 90.0, signal_type: str = "BULLISH") -> Signal:
-    metadata = {} if stop is None else {"stop_price": stop}
+def signal(index: int, *, offset: float | None = 10.0, signal_type: str = "BULLISH") -> Signal:
+    metadata = {} if offset is None else {"stop_offset": offset}
     return Signal(
         timestamp=START + timedelta(hours=index),
         candle_index=index,
@@ -94,17 +94,27 @@ def flat_path(bars: int = 10) -> list[Candle]:
 def test_entry_levels_take_the_stop_from_the_signal_and_drop_the_take_profit() -> None:
     rule = TimeStopExitRule(hold_bars=3)
 
-    tp_level, sl_level = rule.entry_levels(100.0, is_long=True, signal=signal(1, stop=97.5))
+    tp_level, sl_level = rule.entry_levels(100.0, is_long=True, signal=signal(1, offset=2.5))
 
     assert tp_level == float("inf")
+    # The offset is a distance, so the level follows the actual entry price.
     assert sl_level == pytest.approx(97.5)
+    _, short_stop = rule.entry_levels(100.0, is_long=False, signal=signal(1, offset=2.5))
+    assert short_stop == pytest.approx(102.5)
 
 
-def test_entry_levels_require_the_stop_in_the_metadata() -> None:
+def test_entry_levels_require_the_offset_in_the_metadata() -> None:
     rule = TimeStopExitRule()
 
-    with pytest.raises(ValueError, match="stop_price"):
-        rule.entry_levels(100.0, is_long=True, signal=signal(1, stop=None))
+    with pytest.raises(ValueError, match="stop_offset"):
+        rule.entry_levels(100.0, is_long=True, signal=signal(1, offset=None))
+
+
+def test_a_non_positive_offset_is_rejected() -> None:
+    rule = TimeStopExitRule()
+
+    with pytest.raises(ValueError, match="must be positive"):
+        rule.entry_levels(100.0, is_long=True, signal=signal(1, offset=0.0))
 
 
 def test_hold_bars_must_be_positive() -> None:
@@ -152,7 +162,7 @@ def test_close_based_stop_fills_at_the_next_open() -> None:
         ]
     )
 
-    trades = run(candles, [signal(1, stop=95.0)], exit_rule=TimeStopExitRule(hold_bars=3))
+    trades = run(candles, [signal(1, offset=5.0)], exit_rule=TimeStopExitRule(hold_bars=3))
 
     assert len(trades) == 1
     trade = trades[0]
@@ -178,7 +188,7 @@ def test_stop_on_the_last_held_bar_fills_at_that_close() -> None:
 
     trades = run(
         candles,
-        [signal(1, stop=95.0)],
+        [signal(1, offset=5.0)],
         exit_rule=TimeStopExitRule(hold_bars=3),
         bar_duration=timedelta(hours=1),
     )
@@ -196,6 +206,49 @@ def test_rule_does_not_close_before_the_entry_bar() -> None:
 
     # Nothing happens on the signal bar or on the entry bar's open.
     assert trades[0].entry_index == 2
+
+
+def test_the_percentage_path_cannot_close_a_rule_trade_early() -> None:
+    """A gap through the informational level must not exit before the rule says so."""
+    candles = make_candles(
+        [
+            (100.0, 100.5, 99.5, 100.0),  # 0
+            (100.0, 100.5, 99.5, 100.0),  # 1: signal
+            (100.0, 100.5, 99.5, 100.0),  # 2: entry, closes above the stop
+            (94.0, 100.5, 93.5, 100.0),   # 3: opens below the stop, closes above
+            (100.0, 100.5, 99.5, 100.0),  # 4: last held bar
+        ]
+    )
+
+    trades = run(candles, [signal(1, offset=5.0)], exit_rule=TimeStopExitRule(hold_bars=3))
+
+    trade = trades[0]
+    assert trade.exit_reason == "TIME"
+    assert trade.exit_index == 4
+    assert trade.exit_price == pytest.approx(candles[4].close)
+
+
+def test_no_entry_on_the_bar_after_the_previous_exit() -> None:
+    # The first trade exits at the close of bar 4. A signal on bar 4 would enter
+    # at bar 5, one bar after the exit, and must be skipped (ADR-038 п.5).
+    candles = flat_path(12)
+    signals = [signal(1), signal(4), signal(5)]
+
+    trades = run(candles, signals, exit_rule=TimeStopExitRule(hold_bars=3))
+
+    assert [trade.entry_index for trade in trades] == [2, 6]
+    assert trades[0].exit_index == 4
+
+
+def test_wait_bars_after_exit_zero_allows_the_next_bar() -> None:
+    candles = flat_path(12)
+    signals = [signal(1), signal(4)]
+
+    trades = run(
+        candles, signals, exit_rule=TimeStopExitRule(hold_bars=3, wait_bars_after_exit=0)
+    )
+
+    assert [trade.entry_index for trade in trades] == [2, 5]
 
 
 # ── policy and config ───────────────────────────────────────────────────────
@@ -314,7 +367,7 @@ def test_exit_rule_none_is_identical_to_the_previous_behaviour() -> None:
             (101.0, 101.5, 99.0, 100.0),
         ]
     )
-    signals = [signal(0, stop=None), signal(3, stop=None)]
+    signals = [signal(0, offset=None), signal(3, offset=None)]
 
     implicit = TradeSimulator(
         exit_policy=PercentExitPolicy(tp_percent=3.0, sl_percent=2.0),

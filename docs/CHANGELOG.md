@@ -39,6 +39,24 @@
 
 ### Added
 
+- **Стратегия `anomaly_reversal` (H2a), только бэктест (T2-27, ADR-038):**
+  `src/strategies/anomaly_reversal/` — `detect_signals()` по зафиксированным
+  правилам, выходы через `by_rule` (`TimeStopExitRule`), вход, комиссии и PnL —
+  общий движок. Стоп задаётся смещением `2.0 · ATR20_t` и строится от фактической
+  цены входа, поэтому цены будущих баров для допуска сигнала не нужны. Паритет с
+  счётчиком на 20 тикерах: **3 631 = 3 631** сделка в train, `mismatches = 0`.
+  Причины выхода приведены к конвенции `Trade` (`TIME` / `SL` / `SL_CLOSE`).
+  Исправлен дефект: при заданном правиле процентный путь мог закрыть сделку по
+  гэпу через информационный уровень на бар раньше правила — теперь правило
+  владеет всеми выходами (регрессионный тест). **Live запрещён кодом:**
+  `execute_live_trades` бросает `LiveNotSupportedError` (нет live-выходов и нет
+  проверки календаря будущих баров, T2-23 `MOEX_STCKS`), в `scheduler` стратегии
+  нет — проверяется тестом. Замер отброшенных правилами будущих баров сигналов
+  (train): **78**, все `source = 2`, 2.10% кандидатов; `other_hour`,
+  `other_session`, `no_bar` — 0. Тесты: `tests/test_anomaly_reversal_strategy.py`
+  (12), `tests/test_exit_rules.py` (23), всего 702. `CLEAN_SET` расширен
+  (`anomaly_reversal.py`, `exit_rules.py`).
+
 - **Режим `by_rule` в `config/tp_sl.json` и правила выхода по бару (T2-27, ADR-019
   дополнение):** `src/backtest/exit_rules.py` — `BarExitRule` (протокол),
   `TimeStopExitRule` (выход по времени на закрытии `t + hold_bars` и стоп по

@@ -39,6 +39,10 @@ class ExitFill:
 class BarExitRule(Protocol):
     """Exits decided bar by bar, without percentage TP/SL levels."""
 
+    @property
+    def wait_bars_after_exit(self) -> int:
+        """Bars that must pass between an exit and the next entry."""
+
     def entry_levels(
         self, entry_price: float, is_long: bool, signal: Signal
     ) -> tuple[float, float]:
@@ -68,32 +72,46 @@ class TimeStopExitRule:
     both fill at that close: waiting for the next open would be an overnight
     hold, which the rules forbid.
 
-    The stop level comes from `Signal.metadata[stop_metadata_key]` — the ATR
-    multiple is computed where the signal is detected, because the rule has no
-    candles of its own.
+    The stop distance comes from `Signal.metadata[stop_offset_key]` — an
+    absolute price distance, known at the signal close (`2.0 * ATR20_t`). The
+    level itself is built from the actual entry price, so the strategy never
+    needs the open of the entry bar to emit a signal: an absolute level there
+    would be price look-ahead.
     """
 
     hold_bars: int = 3
-    stop_metadata_key: str = "stop_price"
+    stop_offset_key: str = "stop_offset"
+    # Bars that must pass between an exit and the next entry: H2a waits one bar
+    # after the bar where the previous trade closed (ADR-038 п.5 уточнение).
+    wait_bars_after_exit: int = 1
 
     def __post_init__(self) -> None:
         if self.hold_bars < 1:
             raise ValueError(f"hold_bars must be at least 1, got {self.hold_bars}")
+        if self.wait_bars_after_exit < 0:
+            raise ValueError(
+                f"wait_bars_after_exit must be non-negative, got {self.wait_bars_after_exit}"
+            )
 
     def entry_levels(
         self, entry_price: float, is_long: bool, signal: Signal
     ) -> tuple[float, float]:
         metadata = signal.metadata or {}
-        stop = metadata.get(self.stop_metadata_key)
-        if stop is None:
+        offset = metadata.get(self.stop_offset_key)
+        if offset is None:
             raise ValueError(
-                f"exit rule needs '{self.stop_metadata_key}' in Signal.metadata "
+                f"exit rule needs '{self.stop_offset_key}' in Signal.metadata "
                 f"(signal at {signal.timestamp}); the strategy must set it"
             )
-        stop_level = float(stop)
+        distance = float(offset)
+        if distance <= 0:
+            raise ValueError(
+                f"'{self.stop_offset_key}' must be positive, got {distance} "
+                f"(signal at {signal.timestamp})"
+            )
         if is_long:
-            return math.inf, stop_level
-        return -math.inf, stop_level
+            return math.inf, entry_price - distance
+        return -math.inf, entry_price + distance
 
     def check(
         self,
@@ -139,7 +157,8 @@ class TimeStopExitRule:
             "rule": "time_stop",
             "hold_bars": self.hold_bars,
             "stop": "close-based, filled at the next open",
-            "stop_metadata_key": self.stop_metadata_key,
+            "stop_offset_key": self.stop_offset_key,
+            "wait_bars_after_exit": self.wait_bars_after_exit,
             "last_bar": "stop and time exit both fill at the close",
         }
 

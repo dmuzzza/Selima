@@ -100,21 +100,36 @@ class TradeSimulator:
         trade_id = 1
         current: Trade | None = None
         balance = self.sizing.initial_balance
+        # Index of the bar where the previous trade closed; the rule may require
+        # a pause before the next entry (ADR-038 п.5: one bar of waiting).
+        last_exit_index: int | None = None
+        wait_bars = self.exit_rule.wait_bars_after_exit if self.exit_rule is not None else 0
 
         for candle_idx, candle in enumerate(candles):
             if current is not None and self._try_rule_exit(current, candles, candle_idx, balance):
                 balance += current.pnl_abs or 0.0
                 trades.append(current)
+                last_exit_index = candle_idx
                 current = None
                 continue
 
-            if current is not None and self._try_exit(current, candle, candle_idx, balance):
+            # With a bar rule the rule owns every exit: the level stored on the
+            # trade is informational, so the percentage path must not fire on it
+            # (a gap through that level would close the trade one bar early).
+            if (
+                current is not None
+                and self.exit_rule is None
+                and self._try_exit(current, candle, candle_idx, balance)
+            ):
                 balance += current.pnl_abs or 0.0
                 trades.append(current)
+                last_exit_index = candle_idx
                 current = None
                 continue
 
             if current is None:
+                if last_exit_index is not None and candle_idx <= last_exit_index + wait_bars:
+                    continue
                 current = self._try_entry(candle_idx, candle, signals, balance, trade_id)
                 if current is not None:
                     trade_id += 1

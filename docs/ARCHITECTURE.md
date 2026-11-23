@@ -123,6 +123,8 @@ p_selima_v8.1/
 │   │   ├── sma_crossover/             [C] пакет: config.py, strategy.py, signal_validator.py
 │   │   ├── _template/                 [C] шаблон новой стратегии: config.py, strategy.py (в реестр не попадает)
 │   │   ├── _null_entry/               [C] случайные детерминированные входы — контроль движка, не торгуется (ADR-020)
+│   │   ├── anomaly_reversal/          [C] H2a: пакет config.py, strategy.py — detect_signals по правилам
+│   │   │                                  ADR-038, выходы через by_rule; live запрещён кодом (T2-28)
 │   │   └── dual_ma_crossover_after_testing/  [C] пакет: config.py (TP/SL по тикерам), strategy.py
 │   │
 │   ├── sma_crossover/                 [L] КОПИЯ src/strategies/sma_crossover/ (идентична)
@@ -211,6 +213,9 @@ p_selima_v8.1/
 │   ├── test_exit_policy.py            TP/SL: резолв из tp_sl.json, ошибки без дефолтов, хеш конфига
 │   ├── test_exit_rules.py             BarExitRule: выход по времени, стоп по закрытию на следующем
 │   │                                  открытии, режим by_rule, exit_rule=None байт-в-байт прежний
+│   ├── test_anomaly_reversal.py       H2a-правила счёта: допуск сигнала, стоп, окно, отсутствие средних
+│   ├── test_anomaly_reversal_strategy.py  стратегия H2a: сигнал на закрытии t, вход на открытии t+1,
+│   │                                  паритет с счётчиком, запрет live, scheduler не подключает
 │   ├── test_null_test.py              null-тест: случайные входы, контроль без издержек, вердикты
 │   ├── test_heatmap.py                heatmap: скоринг в bps, все ветки плато, train-изоляция, отчёты
 │   ├── test_hypothesis_log.py         журнал гипотез: append-only, глобальный счётчик, квартальный бюджет

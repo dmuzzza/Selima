@@ -202,22 +202,22 @@ def count_trades(
         stop_level = entry_price - rules.sl_atr_multiple * atr_now
 
         exit_index = index + rules.hold_bars
-        exit_reason = "time"
+        exit_reason = "TIME"
         for offset in range(1, rules.hold_bars + 1):
             bar_index = index + offset
             if candles[bar_index].close > stop_level:
                 continue
             if offset < rules.hold_bars:
                 exit_index = bar_index + 1
-                exit_reason = "stop"
+                exit_reason = "SL"
             else:
                 # The stop fires on the last held bar: exiting at the next open
                 # would be an overnight hold, which the rules forbid.
                 exit_index = bar_index
-                exit_reason = "stop_last_bar"
+                exit_reason = "SL_CLOSE"
             break
 
-        if exit_reason == "stop":
+        if exit_reason == "SL":
             # The stop is decided by the close but filled at the next open.
             exit_time = candles[exit_index].open_time
             exit_price = candles[exit_index].open

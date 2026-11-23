@@ -77,7 +77,7 @@ def test_a_wide_down_bar_on_volume_produces_one_trade() -> None:
     assert trade.signal_index == 25
     assert trade.entry_index == 26
     assert trade.exit_index == 28
-    assert trade.exit_reason == "time"
+    assert trade.exit_reason == "TIME"
     assert trade.entry_price == candles[26].open
     assert trade.exit_price == candles[28].close
     # A time exit fills at the close, so it is timestamped at the bar end.
@@ -142,7 +142,7 @@ def test_the_stop_exits_at_the_next_open() -> None:
 
     assert len(trades) == 1
     trade = trades[0]
-    assert trade.exit_reason == "stop"
+    assert trade.exit_reason == "SL"
     assert trade.exit_index == 28
     # A close-based stop is filled at the next open, not at the stop level.
     assert trade.exit_price == next_open_price
@@ -164,7 +164,7 @@ def test_the_stop_on_the_last_held_bar_exits_at_that_close() -> None:
 
     trades = count_trades("TEST", candles, RULES)
 
-    assert trades[0].exit_reason == "stop_last_bar"
+    assert trades[0].exit_reason == "SL_CLOSE"
     assert trades[0].exit_index == 28
     # The last-bar stop cannot wait for the next open: it fills at this close.
     assert trades[0].exit_price == candles[28].close
@@ -269,7 +269,7 @@ def test_the_bar_that_closes_on_a_stop_does_not_open_a_new_trade() -> None:
 
     assert len(trades) == 1
     assert trades[0].signal_index == 25
-    assert trades[0].exit_reason == "stop"
+    assert trades[0].exit_reason == "SL"
     assert trades[0].exit_index == 27
 
 
@@ -295,7 +295,7 @@ def test_the_bar_that_closes_on_time_does_not_open_a_new_trade() -> None:
 
     assert len(trades) == 1
     assert trades[0].signal_index == 25
-    assert trades[0].exit_reason == "time"
+    assert trades[0].exit_reason == "TIME"
     assert trades[0].exit_index == 28
 
 
@@ -310,7 +310,7 @@ def test_sigma_needs_two_trades() -> None:
         exit_time=DAY,
         entry_price=100.0,
         exit_price=101.0,
-        exit_reason="time",
+        exit_reason="TIME",
     )
     assert sigma_bps([trade]) is None
 
@@ -325,7 +325,7 @@ def trade_at(entry_price: float, exit_price: float) -> AnomalyTrade:
         exit_time=DAY,
         entry_price=entry_price,
         exit_price=exit_price,
-        exit_reason="time",
+        exit_reason="TIME",
     )
 
 
