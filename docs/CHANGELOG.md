@@ -44,6 +44,20 @@
 
 ### Added
 
+- **График для ручных гипотез: `scripts/chart.py` + `src/visualization/candles_chart.py`
+  (T2-29, ADR-039).** Одна команда пишет самодостаточный HTML со свечами из
+  `market_data`, сигналами, сделками (hover: `pnl_net`, bps, `exit_reason`), TP/SL,
+  экс-датами дивидендов и weekend-барами; в modebar включены линия, прямоугольник,
+  круг и очистка фигур. Ряд проходит через `prepare_candles()`, поэтому картинка
+  показывает ровно те бары, что видит бэктест (ADR-028); `dashboard/data.py` не
+  используется. Стратегия считается на всей истории, `--from/--to/--max-bars` режут
+  только отображение. Издержки — `config/costs.json` по тикеру, нулевая модель
+  помечается `GROSS`. Заголовок несёт цифры: бары, сделки, net ₽, средний bps,
+  win rate, `tp_sl_version`. Проверено на реальной базе: SBER 4h, 8 327 баров,
+  77 сделок, net +5 211.72 ₽ (+15.68 bps) — совпадает со `StrategyStats` того же
+  прогона; файл 816 КБ. Тесты — `tests/test_chart.py` (20). `src/visualization`
+  добавлен в `CLEAN_SET`.
+
 - **Строка «full commission» в отчёте `evaluate` (ADR-038 поправка):** H2a —
   long-only, а `COMMISSION_MODE = SHORT_ONLY` не берёт транзакционную комиссию с
   лонга, поэтому net-bps не содержат 0.05% на сторону. `evaluate` дополнительно

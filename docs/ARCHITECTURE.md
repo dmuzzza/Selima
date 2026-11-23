@@ -198,6 +198,12 @@ p_selima_v8.1/
 │   │   │                                  одна сессия, SL по закрытию, σ трёхбарной доходности (ADR-038)
 │   │   └── backtester.py              [L] отдельный движок бэктеста (не используется стратегиями)
 │   ├── storage/models.py              [L] устаревшая ORM-модель "marketdata"
+│   ├── visualization/
+│   │   └── candles_chart.py           [C] статический HTML-график для ручных гипотез:
+│   │                                      свечи, объём, сигналы, сделки (hover: pnl, bps,
+│   │                                      exit_reason), конечные TP/SL, экс-даты, weekend-бары
+│   │                                      по MSK-дню недели; `summary_line()`, `write_html()`
+│   │                                      с инструментами рисования (ADR-039)
 │   └── utils/
 │       ├── crypto.py                  [C] Fernet: encrypt/decrypt/hash account_id
 │       └── masking.py                 [C] mask_account_id() для логов
@@ -247,6 +253,8 @@ p_selima_v8.1/
 │   │                                  TP/SL, бар сигнала, одна позиция, идемпотентность; список
 │   │                                  исключений KNOWN_DIVERGENCES (ADR-027); общая подготовка
 │   │                                  свечей и отсутствие entry_filter (ADR-028)
+│   ├── test_chart.py                  график: слои, число маркеров, weekend по MSK-дню недели,
+│   │                                  экс-бар, пустой ряд, by_rule без TP/SL, запись HTML (ADR-039)
 │
 ├── dashboard/                         [C] актуальный дашборд
 │   ├── app.py                         точка входа: Dash, init data layer
@@ -275,6 +283,9 @@ p_selima_v8.1/
 │                                          запечатанный OOS, --dry-run, --record-legacy, --power-only, ADR-032/033),
 │                                          weekend_audit.py (weekend-бары: группы сделок, микроструктура,
 │                                          расписание брокера, ADR-031),
+│                                          chart.py (статический HTML-график для ручных гипотез:
+│                                          ряд из `prepare_candles()`, сигналы/сделки/экс-даты/
+│                                          weekend-бары, --tickers, --tf, --max-bars, --offline, ADR-039),
 │                                          tickers_figi_table.py (резолв FIGI: class_code TQBR,
 │                                          торгуемость, неоднозначность — ошибка; --write добавляет
 │                                          новые тикеры как enabled=false, ADR-036),
@@ -384,6 +395,7 @@ PostgreSQL (`PgLiveTradeRepository` / `PgStopOrderRepository`). SQLite-репо�
 | `EventStudy` (`event_study.py`) | `dividends.py` (`find_ex_bar`), `config/dividends.json`, свечи, `config/validation.json` (секция `evaluate`) | `scripts/evaluate.py --power-only [--placebo-icc]` (ADR-033; окно в будних сессиях — ADR-035) |
 | `Weekend` (`weekend.py`) | `PooledTrade`/`block_bootstrap` из `portfolio.py`, свечи, `config/validation.json` (секция `weekend` + `min_sample_trades`) | `scripts/weekend_audit.py` |
 | `HypothesisLog` (`hypothesis_log.py`) | `journal/hypotheses.jsonl` | `scripts/evaluate.py` (T2-25), отчёты |
+| `CandlesChart` (`candles_chart.py`) | `Candle`, `Signal`, `Trade`, `config/costs.json` (через CLI) | `scripts/chart.py` (ADR-039) |
 | `CostModel` (`costs.py`) | `config/commissions.py`, `config/costs.json` | `TradeSimulator`, `scripts/*` |
 | `StrategyFactory` | `strategy_registry` | scheduler, dashboard |
 | `HistoryManager` | `AbstractBroker`, SQLAlchemy | `DataUpdater`, dashboard, скрипты |

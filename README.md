@@ -120,6 +120,7 @@ p_selima_v8.1/
 ├── dashboard/               # актуальный дашборд (пакет)
 ├── config/                  # instruments.json, costs.json, tp_sl.json, dividends.json, комиссии, лимиты
 ├── src/                     # ядро: brokers, market_data, strategies, trading, ...
+├── out/                     # HTML-графики для ручных гипотез (scripts/chart.py, в .gitignore)
 ├── migrations/              # ручные миграции (SQLite legacy + PostgreSQL signal_key)
 ├── journal/                 # append-only журнал гипотез (docs/EVALUATE_DESIGN.md)
 ├── scripts/                 # одноразовые утилиты и экспорт
@@ -181,6 +182,7 @@ p_selima_v8.1/
 | Догрузка свечей любого ТФ с фиксированной даты: чанки по лимитам API (1d — 3 года, 1h/4h — 89 дней), перекрытие, upsert, старые бары не удаляются | `uv run python scripts/load_history.py --timeframe 1h --start 2020-01-01 --tickers SBER GAZP LKOH`; `--timeframe` из `1w/1d/4h/1h/30m`, `--chunk-days`/`--overlap-days` — переопределение; `--skip-existing` продолжает прерванную загрузку по базе (ряд покрывает диапазон — тикер пропускается, ADR-037) |
 | Дивиденды: выгрузка календаря из API (ручной запуск, токен из env; слияние выплат с одной экс-датой, слой `annotations` сохраняется, повторный `--write` идемпотентен) | `uv run python scripts/fetch_dividends.py --tickers SBER SNGSP --write` |
 | Weekend-бары: три группы сделок с блочным CI, микроструктура против будней, расписание брокера (Markdown + JSON) | `uv run python scripts/weekend_audit.py --tag t2-23`; без сети — `--no-schedule` |
+| График для ручных гипотез: свечи из `market_data` + сигналы, сделки, TP/SL, экс-даты, weekend-бары → один HTML с инструментами рисования | `uv run python scripts/chart.py --ticker SBER --tf 4h --from 2025-01-01`; `--tickers SBER,GAZP` — по файлу на тикер, `--no-strategy` — только свечи, `--offline` — встроить plotly.js, `--open` — открыть в браузере |
 | Чувствительность: прогон без дивидендного календаря | `--no-dividends` в `portfolio_run.py` и `verdict.py` |
 | Чувствительность: издержки ×2 / TP-штраф / уровни от цены исполнения | `--spread-bps 4 --slippage-bps 6`, `--tp-penalty-bps 4`, `--levels-from-fill` |
 | Тесты | `uv run pytest` |

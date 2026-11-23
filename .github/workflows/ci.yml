@@ -37,6 +37,7 @@ env:
     src/strategies/anomaly_reversal
     src/strategies/strategy_registry.py
     src/trading/pending_recovery.py
+    src/visualization
     tests
 
 jobs:

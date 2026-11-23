@@ -46,6 +46,7 @@ debug/power_*.json
 debug/power_*.md
 debug/universe_quality_*.json
 debug/universe_quality_*.md
+debug/charts/
 *.db
 *.db-journal
 *.sqlite3
@@ -56,6 +57,7 @@ debug/universe_quality_*.md
 *.orig
 *.rej
 logs/
+out/
 report.html
 data/
 !data/.gitkeep
