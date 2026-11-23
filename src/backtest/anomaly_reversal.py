@@ -13,7 +13,9 @@ Rules, fixed before the count:
   excluded because the auction widens it, and the morning and evening sessions
   are thinner;
 - entry at the open of `t+1`, exit at the close of `t+3`;
-- stop by close: `close <= entry - 2.0 * ATR20_t`, exit at the next open;
+- stop by close: `close <= entry - 2.0 * ATR20_t`, filled at the next open;
+  on `t+3` the stop and the time exit coincide, so the stop only matters on
+  `t+1` and `t+2`;
 - one position per ticker, a new signal while a position is open is ignored;
 - no overnight: `t..t+3` must be the same session (same MSK date, main hours);
 - excluded: `candle_source = 2` on any of `t..t+3`, zero-volume bars, the first
@@ -24,12 +26,16 @@ from __future__ import annotations
 
 import statistics
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from src.market_data.models import Candle
 
 MSK = ZoneInfo("Europe/Moscow")
+
+# One 1h bar: an exit at the close of a bar is timestamped at the end of it,
+# because OHLC does not say when inside the bar the stop was hit.
+BAR_DURATION = timedelta(hours=1)
 
 MAIN_SESSION_HOURS: tuple[int, ...] = (10, 11, 12, 13, 14, 15, 16, 17, 18)
 SIGNAL_HOURS: tuple[int, ...] = (11, 12, 13, 14, 15)
@@ -211,6 +217,15 @@ def count_trades(
                 exit_reason = "stop_last_bar"
             break
 
+        if exit_reason == "stop":
+            # The stop is decided by the close but filled at the next open.
+            exit_time = candles[exit_index].open_time
+            exit_price = candles[exit_index].open
+        else:
+            # Time exit, and the stop on the last held bar, both fill at the close.
+            exit_time = candles[exit_index].open_time + BAR_DURATION
+            exit_price = candles[exit_index].close
+
         trades.append(
             AnomalyTrade(
                 ticker=ticker,
@@ -218,9 +233,9 @@ def count_trades(
                 entry_index=entry_index,
                 exit_index=exit_index,
                 entry_time=candles[entry_index].open_time,
-                exit_time=candles[exit_index].open_time,
+                exit_time=exit_time,
                 entry_price=entry_price,
-                exit_price=candles[exit_index].close,
+                exit_price=exit_price,
                 exit_reason=exit_reason,
             )
         )

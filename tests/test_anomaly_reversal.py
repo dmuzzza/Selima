@@ -80,6 +80,8 @@ def test_a_wide_down_bar_on_volume_produces_one_trade() -> None:
     assert trade.exit_reason == "time"
     assert trade.entry_price == candles[26].open
     assert trade.exit_price == candles[28].close
+    # A time exit fills at the close, so it is timestamped at the bar end.
+    assert trade.exit_time == candles[28].open_time + timedelta(hours=1)
 
 
 def test_an_up_bar_is_not_a_signal() -> None:
@@ -126,12 +128,25 @@ def test_the_stop_exits_at_the_next_open() -> None:
         close=entry.open - 20.0,
         volume=1000,
     )
+    next_open_price = entry.open - 5.0
+    candles[28] = Candle(
+        open_time=entry.open_time + timedelta(hours=2),
+        open=next_open_price,
+        high=next_open_price,
+        low=next_open_price,
+        close=next_open_price,
+        volume=1000,
+    )
 
     trades = count_trades("TEST", candles, RULES)
 
     assert len(trades) == 1
-    assert trades[0].exit_reason == "stop"
-    assert trades[0].exit_index == 28
+    trade = trades[0]
+    assert trade.exit_reason == "stop"
+    assert trade.exit_index == 28
+    # A close-based stop is filled at the next open, not at the stop level.
+    assert trade.exit_price == next_open_price
+    assert trade.exit_time == candles[28].open_time
 
 
 def test_the_stop_on_the_last_held_bar_exits_at_that_close() -> None:
@@ -151,6 +166,9 @@ def test_the_stop_on_the_last_held_bar_exits_at_that_close() -> None:
 
     assert trades[0].exit_reason == "stop_last_bar"
     assert trades[0].exit_index == 28
+    # The last-bar stop cannot wait for the next open: it fills at this close.
+    assert trades[0].exit_price == candles[28].close
+    assert trades[0].exit_time == candles[28].open_time + timedelta(hours=1)
 
 
 def test_a_weekend_source_bar_anywhere_in_the_window_blocks_the_trade() -> None:
