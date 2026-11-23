@@ -247,6 +247,58 @@ def test_an_open_position_ignores_a_new_signal() -> None:
     assert len(trades) == 1
 
 
+def test_the_bar_that_closes_on_a_stop_does_not_open_a_new_trade() -> None:
+    # The stop is decided by the close of bar 26 (t+1) and filled at the open of
+    # bar 27. A signal on bar 26 would enter at that same open, but the rule
+    # waits one bar: no position is opened on the bar that closes the previous
+    # one (ADR-038, correction). Otherwise the two trades would sit back to back
+    # on one ticker and inflate the clustering the MDE already understates.
+    candles = flat(60)
+    shock(candles, 25)
+    entry = candles[26]
+    candles[26] = Candle(
+        open_time=entry.open_time,
+        open=entry.open,
+        high=entry.open,
+        low=entry.open - 20.0,
+        close=entry.open - 20.0,
+        volume=10_000,
+    )
+
+    trades = count_trades("TEST", candles, RULES)
+
+    assert len(trades) == 1
+    assert trades[0].signal_index == 25
+    assert trades[0].exit_reason == "stop"
+    assert trades[0].exit_index == 27
+
+
+def test_the_bar_that_closes_on_time_does_not_open_a_new_trade() -> None:
+    # The first trade exits at the close of bar 28. Bar 28 is also a valid signal
+    # bar (wide, down, on volume) and would enter at the open of bar 29, but it
+    # is the bar that closes the previous trade: the entry is skipped.
+    candles = flat(60)
+    shock(candles, 25)
+    # Bar 28 must stay above the stop: entry - 2 * ATR20_t = 100 - 0.2 = 99.8.
+    # Range 0.8 >= 2.5 * ATR20_28 (~0.62, the shock at 25 is inside that window),
+    # close 99.9 is below the open but above the stop.
+    candles[28] = Candle(
+        open_time=candles[28].open_time,
+        open=100.0,
+        high=100.0,
+        low=99.2,
+        close=99.9,
+        volume=10_000,
+    )
+
+    trades = count_trades("TEST", candles, RULES)
+
+    assert len(trades) == 1
+    assert trades[0].signal_index == 25
+    assert trades[0].exit_reason == "time"
+    assert trades[0].exit_index == 28
+
+
 def test_sigma_needs_two_trades() -> None:
     assert sigma_bps([]) is None
     trade = AnomalyTrade(
