@@ -7,6 +7,15 @@
 
 ### Fixed
 
+- **`evaluate` печатает издержки и режим комиссии в «Assumptions» (T2-7a, ADR-038
+  поправка):** режим комиссии читается из окружения, поэтому два прогона с разными
+  bps были неразличимы на глаз — в отчёте его не было (только в JSON-снапшоте).
+  Теперь «Assumptions» содержит строку `costs: bps, costs_version …, commission_mode
+  …, label NET` и разбивку спред/проскальзывание по группам тикеров; в снапшот
+  добавлено поле `costs`. Заодно найдено: `config.commissions` импортируется до
+  `load_dotenv`, поэтому `COMMISSION_MODE` из `.env` не подхватился бы (на текущий
+  прогон не влияет — ключа в `.env` нет). Тест: строка комиссии и группы в отчёте.
+
 - **`evaluate`/`verdict` подменяли `by_rule` процентами TP/SL (ADR-038 поправка):**
   `scripts/verdict.py::build_runner` передавал `tp_percent`/`sl_percent` из
   `portfolio.parameters.describe()`, и `resolve_exit_policy` отдавал приоритет явной

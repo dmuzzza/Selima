@@ -287,6 +287,7 @@ def report(
     recorded: bool = True,
     warning: str | None = None,
     exit_policy: dict | None = None,
+    costs: dict | None = None,
 ) -> EvaluateReport:
     outcome = Outcome(
         status=UNDERPOWERED,
@@ -326,6 +327,7 @@ def report(
         recorded=recorded,
         journal_warning=warning,
         exit_policy=exit_policy,
+        costs=costs,
     )
 
 
@@ -398,6 +400,27 @@ def test_assumptions_print_percentages_for_a_percent_policy():
     text = render_report(report(exit_policy=policy))
     line = next(row for row in text.splitlines() if row.startswith("- exit policy:"))
     assert "percent tp=2.5 sl=2.0" in line
+
+
+def test_assumptions_name_the_commission_mode_and_the_costs_version():
+    costs = {
+        "mode": "bps",
+        "costs_version": "3+3c4d0c407262",
+        "commission_mode": "SHORT_ONLY",
+        "label": "NET",
+        "groups": [
+            {"spread_bps": 2.0, "slippage_bps": 3.0, "tickers": ["GAZP", "SBER"]},
+            {"spread_bps": 6.0, "slippage_bps": 8.0, "tickers": ["AFLT"]},
+        ],
+    }
+    text = render_report(report(costs=costs))
+    line = next(row for row in text.splitlines() if row.startswith("- costs: "))
+    assert "bps" in line
+    assert "costs_version 3+3c4d0c407262" in line
+    assert "commission_mode SHORT_ONLY" in line
+    assert "label NET" in line
+    assert "- costs spread 2.0 / slippage 3.0 bps: GAZP, SBER" in text
+    assert "- costs spread 6.0 / slippage 8.0 bps: AFLT" in text
 
 
 # ── journal git state ──────────────────────────────────────────────────────

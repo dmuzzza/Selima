@@ -933,6 +933,31 @@ def _resolved_policy_description(strategy_code: str, timeframe: str) -> dict | N
         return None
 
 
+def _costs_description(costs_config, tickers: list[str]) -> dict:
+    """Cost model, commission mode and per-ticker groups for the report.
+
+    `commission_mode` is read from the environment, so printing it is the only
+    way to tell two runs with different bps apart.
+    """
+    groups: dict[tuple[float, float], list[str]] = {}
+    for ticker in tickers:
+        model = costs_config.for_ticker(ticker)
+        groups.setdefault((model.spread_bps, model.slippage_bps), []).append(ticker)
+    default = costs_config.for_ticker(None)
+    return {
+        "mode": default.describe().get("mode", "unknown"),
+        "costs_version": f"{costs_config.version}+{costs_config.sha256[:12]}",
+        "commission_mode": describe_commissions().get("mode", "unknown"),
+        "label": "NET" if all(
+            costs_config.for_ticker(ticker).is_tradable for ticker in tickers
+        ) else "GROSS",
+        "groups": [
+            {"spread_bps": key[0], "slippage_bps": key[1], "tickers": sorted(names)}
+            for key, names in sorted(groups.items())
+        ],
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     logging.basicConfig(
@@ -1195,6 +1220,7 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     exit_policy_description = _resolved_policy_description(args.strategy, timeframe_name)
+    costs_description = _costs_description(costs_config, tickers)
 
     verdict_inputs = VerdictInputs(
         pool=pool_interval,
@@ -1306,6 +1332,7 @@ def main(argv: list[str] | None = None) -> int:
         portfolio_fingerprint=portfolio.fingerprint,
         evaluate_fingerprint=evaluate_thresholds.fingerprint,
         exit_policy=exit_policy_description,
+        costs=costs_description,
     )
 
     out_dir = Path(args.out_dir)
@@ -1341,6 +1368,8 @@ def main(argv: list[str] | None = None) -> int:
             "verdict": heatmap_verdict.describe(),
         },
         "null_test": null_result.to_dict(),
+        "costs": costs_description,
+        "exit_policy": exit_policy_description,
         "dividend_coverage": coverage,
         "sealed": {
             "start": evaluate_thresholds.sealed_start.isoformat(),

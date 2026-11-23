@@ -518,6 +518,10 @@ class EvaluateReport:
     # Exit policy actually used. Printed in Assumptions so a verdict cannot be
     # mistaken for a different strategy (a by_rule run must not read as percent).
     exit_policy: Mapping[str, object] | None = None
+    # Cost model and commission mode. `commission_mode` comes from the
+    # environment, so a run must print it: a different mode changes every bps
+    # silently (ADR-017, T2-7a).
+    costs: Mapping[str, object] | None = None
 
 
 def _line(label: str, value: IntervalResult, level: str = "CI95") -> str:
@@ -548,6 +552,31 @@ def _describe_exit_policy(policy: Mapping[str, object]) -> str:
     if tp_percent is not None and sl_percent is not None:
         return f"percent tp={tp_percent} sl={sl_percent} | {version_text}"
     return f"{mode} | {version_text}"
+
+
+def _describe_costs(costs: Mapping[str, object]) -> list[str]:
+    """Cost model, commission mode and the per-ticker groups actually charged."""
+    lines = [
+        "- costs: {mode}, costs_version {version}, commission_mode {commission}, "
+        "label {label}".format(
+            mode=costs.get("mode", "unknown"),
+            version=costs.get("costs_version", "unknown"),
+            commission=costs.get("commission_mode", "unknown"),
+            label=costs.get("label", "unknown"),
+        )
+    ]
+    groups = costs.get("groups")
+    if isinstance(groups, Sequence):
+        for group in groups:
+            if not isinstance(group, Mapping):
+                continue
+            tickers = group.get("tickers") or []
+            names = ", ".join(str(ticker) for ticker in tickers)
+            lines.append(
+                f"- costs spread {group.get('spread_bps')} / slippage "
+                f"{group.get('slippage_bps')} bps: {names}"
+            )
+    return lines
 
 
 def render_report(report: EvaluateReport) -> str:
@@ -647,6 +676,8 @@ def render_report(report: EvaluateReport) -> str:
     lines.append("")
     if report.exit_policy is not None:
         lines.append(f"- exit policy: {_describe_exit_policy(report.exit_policy)}")
+    if report.costs is not None:
+        lines.extend(_describe_costs(report.costs))
     for item in KNOWN_ASSUMPTIONS:
         lines.append(f"- {item}")
     lines.append("")
