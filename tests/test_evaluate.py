@@ -6,7 +6,7 @@ from datetime import UTC, date, datetime
 
 import pytest
 
-from scripts.evaluate import JournalGitState, parse_numstat_added
+from scripts.evaluate import JournalGitState, parse_args, parse_numstat_added
 from src.backtest.evaluate import (
     UNDERPOWERED,
     EvaluateReport,
@@ -479,8 +479,34 @@ def test_missing_git_is_not_silent():
     assert warning == "git unavailable, check the journal manually"
 
 
-# ── thresholds ─────────────────────────────────────────────────────────────
+# ── CLI arguments ──────────────────────────────────────────────────────────
 
+
+def test_every_attribute_main_reads_exists_in_the_parsed_namespace():
+    """`main` must not read an attribute `parse_args` never declares.
+
+    A regression in 3e7f039 dropped `--dry-run` from the parser while `main`
+    kept reading `args.dry_run`: every run died with AttributeError before it
+    could even reach the database, and no test noticed.
+    """
+    import inspect
+    import re
+
+    from scripts import evaluate as module
+
+    source = inspect.getsource(module.main)
+    used = set(re.findall(r"args\.([A-Za-z_][A-Za-z0-9_]*)", source))
+    declared = set(vars(parse_args([])))
+
+    assert used - declared == set()
+
+
+def test_dry_run_flag_is_declared_and_off_by_default():
+    assert parse_args([]).dry_run is False
+    assert parse_args(["--dry-run"]).dry_run is True
+
+
+# ── thresholds ─────────────────────────────────────────────────────────────
 
 def test_thresholds_are_read_from_the_validation_file(tmp_path):
     path = tmp_path / "validation.json"

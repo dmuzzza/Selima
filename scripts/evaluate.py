@@ -386,6 +386,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="write the pre-journal attempt count as one legacy line and exit",
     )
     parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="run everything, write no journal row and spend no budget",
+    )
+    parser.add_argument(
         "--grid-cells",
         type=int,
         default=None,
