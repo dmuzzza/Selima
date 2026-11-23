@@ -1,9 +1,11 @@
 """Contract tests for BaseStrategy default implementations."""
 
+import json
 from datetime import datetime, timedelta
 
 import pytest
 
+from src.backtest.exit_policy import DEFAULT_EXIT_POLICY_PATH
 from src.market_data.models import Candle
 from src.strategies.dual_ma_crossover_after_testing import DualMACrossoverStrategy
 from src.strategies.sma_crossover import SMACrossoverStrategy
@@ -53,8 +55,12 @@ def test_tp_sl_come_from_the_exit_policy_file(dual_ma):
     """SBER 4h: 2.3/2.2 from config/tp_sl.json, not a hard-coded default (T3-4)."""
     assert dual_ma.tp_percent == pytest.approx(2.3)
     assert dual_ma.sl_percent == pytest.approx(2.2)
-    assert dual_ma.exit_policy.describe()["mode"] == "percent"
-    assert dual_ma.exit_policy.describe()["tp_sl_version"].startswith("1+")
+    described = dual_ma.exit_policy.describe()
+    assert described["mode"] == "percent"
+    # The fingerprint carries the file version, so a config edit cannot pass
+    # silently (ADR-019); the version itself is read, not hard-coded.
+    config_version = json.loads(DEFAULT_EXIT_POLICY_PATH.read_text(encoding="utf-8"))["version"]
+    assert described["tp_sl_version"].startswith(f"{config_version}+")
 
 
 def test_check_last_signal_handles_empty(dual_ma):

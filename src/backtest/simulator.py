@@ -33,6 +33,7 @@ from datetime import timedelta
 
 from src.backtest.costs import ZERO_COSTS, CostModel
 from src.backtest.exit_policy import ExitPolicy
+from src.backtest.exit_rules import BarExitRule, ExitFill
 from src.market_data.models import Candle
 from src.strategies.base_strategy import Signal, Trade
 
@@ -68,6 +69,7 @@ class TradeSimulator:
         bar_duration: timedelta | None = None,
         costs: CostModel | None = None,
         levels_from_fill: bool = False,
+        exit_rule: BarExitRule | None = None,
         logger=None,
         debug: bool = False,
     ) -> None:
@@ -86,6 +88,9 @@ class TradeSimulator:
         # live account does after the order is executed. Off by default, because
         # it makes the trade set depend on the cost model (ADR-017).
         self.levels_from_fill = levels_from_fill
+        # Exits decided bar by bar (time exit, close-based stop) instead of
+        # touching TP/SL levels. None keeps the percentage path untouched.
+        self.exit_rule = exit_rule
         self.logger = logger
         self.debug = debug
 
@@ -97,6 +102,12 @@ class TradeSimulator:
         balance = self.sizing.initial_balance
 
         for candle_idx, candle in enumerate(candles):
+            if current is not None and self._try_rule_exit(current, candles, candle_idx, balance):
+                balance += current.pnl_abs or 0.0
+                trades.append(current)
+                current = None
+                continue
+
             if current is not None and self._try_exit(current, candle, candle_idx, balance):
                 balance += current.pnl_abs or 0.0
                 trades.append(current)
@@ -116,6 +127,38 @@ class TradeSimulator:
             trades.append(current)
 
         return trades
+
+    def _try_rule_exit(
+        self, trade: Trade, candles: list[Candle], candle_idx: int, balance: float
+    ) -> bool:
+        """Close the trade when the bar-level rule says so.
+
+        Runs before `_try_exit`: a rule-based strategy has no meaningful TP/SL
+        levels, and `_try_exit` would find nothing to touch anyway.
+        """
+        if self.exit_rule is None:
+            return False
+        fill = self.exit_rule.check(trade, candles, candle_idx, self.bar_duration)
+        if fill is None:
+            return False
+
+        self._apply_fill(trade, fill, candle_idx, balance)
+        if self.debug and self.logger:
+            self.logger.debug(f"→ {trade} | Balance: {balance + (trade.pnl_abs or 0.0):.2f}")
+        return True
+
+    def _apply_fill(
+        self, trade: Trade, fill: ExitFill, candle_idx: int, balance: float
+    ) -> None:
+        """Record one exit fill: costs on the fill, raw price kept for auditing."""
+        fill_price = self.costs.exit_price(fill.price, trade.is_long(), fill.exit_type)
+        trade.exit_time = fill.time
+        trade.exit_index = candle_idx
+        trade.raw_exit_price = fill.price
+        trade.exit_price = fill_price
+        trade.exit_type = fill.exit_type
+        trade.exit_reason = fill.reason
+        self.on_close(trade, balance)
 
     def _try_exit(self, trade: Trade, candle: Candle, candle_idx: int, balance: float) -> bool:
         """Close the trade if TP or SL was reached by this candle."""
@@ -213,11 +256,18 @@ class TradeSimulator:
             # Entry is a market order: half spread + slippage against the trader.
             entry_price = self.costs.entry_price(candle.open, is_long)
             position_size = self.sizing.position_size(balance)
-            # Levels come from the raw open, so the cost model cannot move them
-            # and the trade set stays identical across cost scenarios (ADR-017).
-            # `levels_from_fill` switches to the live convention for sensitivity.
-            levels_base = entry_price if self.levels_from_fill else candle.open
-            tp_level, sl_level = self.exit_policy.levels(levels_base, is_long=is_long)
+            if self.exit_rule is not None:
+                # The rule owns the levels: the stop is an ATR multiple computed
+                # at signal time, the take profit does not exist.
+                tp_level, sl_level = self.exit_rule.entry_levels(
+                    candle.open, is_long, signal
+                )
+            else:
+                # Levels come from the raw open, so the cost model cannot move them
+                # and the trade set stays identical across cost scenarios (ADR-017).
+                # `levels_from_fill` switches to the live convention for sensitivity.
+                levels_base = entry_price if self.levels_from_fill else candle.open
+                tp_level, sl_level = self.exit_policy.levels(levels_base, is_long=is_long)
 
             trade = Trade(
                 trade_id=trade_id,

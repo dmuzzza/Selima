@@ -364,6 +364,9 @@ class BaseStrategy(ABC):
             bar_duration=self._bar_duration(),
             # Sensitivity only: TP/SL from the paid price instead of the raw open.
             levels_from_fill=self.config.get("levels_from_fill", False),
+            # Bar-level exits (time exit, close-based stop) when the policy
+            # defines them; None keeps the percentage TP/SL path (ADR-038).
+            exit_rule=self.exit_policy.exit_rule,
             # Cost model is injected by the caller (scripts, walk-forward):
             # strategies must not read files or guess spreads (ADR-016).
             costs=self.config.get("costs"),

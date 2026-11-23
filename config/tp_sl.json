@@ -1,9 +1,10 @@
 {
-  "version": "1",
+  "version": "2",
   "notes": [
     "TP/SL percentages per strategy. A missing key is an error: there is no default (ADR-019).",
     "dual_ma_crossover_after_testing: per-ticker table, timeframe -> ticker. Only the timeframes listed here are tradable.",
     "sma_crossover and template: per-timeframe table, one pair for every instrument.",
+    "anomaly_reversal: by_rule — a bar-level exit rule (time exit, close-based stop) instead of percentages (ADR-038).",
     "Values were moved 1:1 from the strategy DEFAULT_CONFIG dicts; the T3-4 baseline must match to the kopeck."
   ],
   "strategies": {
@@ -50,6 +51,12 @@
         "1h": { "tp_percent": 1.2, "sl_percent": 0.7 },
         "4h": { "tp_percent": 3.5, "sl_percent": 1.0 },
         "1d": { "tp_percent": 3.5, "sl_percent": 2.6 }
+      }
+    },
+    "anomaly_reversal": {
+      "mode": "by_rule",
+      "by_timeframe": {
+        "1h": { "rule": "time_stop", "hold_bars": 3 }
       }
     }
   }

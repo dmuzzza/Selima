@@ -39,6 +39,20 @@
 
 ### Added
 
+- **Режим `by_rule` в `config/tp_sl.json` и правила выхода по бару (T2-27, ADR-019
+  дополнение):** `src/backtest/exit_rules.py` — `BarExitRule` (протокол),
+  `TimeStopExitRule` (выход по времени на закрытии `t + hold_bars` и стоп по
+  закрытию с исполнением на следующем открытии; на последнем баре стоп и выход
+  совпадают и исполняются по закрытию, иначе был бы овернайт) и `build_exit_rule`.
+  `ByRuleExitPolicy` реализует тот же протокол `ExitPolicy` без особых веток в
+  `PercentExitPolicy`: `tp_percent`/`sl_percent` нулевые, `levels()` возвращает
+  `±inf`, `describe()` печатает правило. `TradeSimulator` получил `exit_rule=None`;
+  при `None` путь TP/SL не меняется — проверено `pnl_baseline` на 12 прогонах
+  (`dual_ma` 4h, 948 сделок): `mismatched=0`, `total_pnl` 271 564.78 ₽ без
+  изменений. Блок `anomaly_reversal` (`time_stop`, `hold_bars` 3) — только 1h;
+  версия `tp_sl.json` поднята до 2, хеш пересчитан. Тесты:
+  `tests/test_exit_rules.py` (19), всего 686.
+
 - **H2a: правила реверсии после аномального часового бара зафиксированы до счёта
   (ADR-038):** `src/backtest/anomaly_reversal.py` — только счётчики, без доходностей:
   `AnomalyRules`, `AnomalyTrade`, `count_trades`, `rolling_atr`,

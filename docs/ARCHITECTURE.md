@@ -157,7 +157,11 @@ p_selima_v8.1/
 │   │   │                                  (SL-first, гэпы по open, exit_time = конец бара,
 │   │   │                                   уровни от сырого open, ADR-012/ADR-017)
 │   │   ├── exit_policy.py             [C] ExitPolicy (протокол) + PercentExitPolicy, резолв
-│   │   │                                  TP/SL из config/tp_sl.json, MissingExitPolicyError (ADR-019)
+│   │   │                                  TP/SL из config/tp_sl.json, MissingExitPolicyError (ADR-019);
+│   │   │                                  ByRuleExitPolicy — режим by_rule без процентов (ADR-038)
+│   │   ├── exit_rules.py              [C] BarExitRule + TimeStopExitRule: выход по времени и
+│   │   │                                  стоп по закрытию с исполнением на следующем открытии
+│   │   │                                  (H2a, ADR-038); exit_rule=None — прежний путь TP/SL
 │   │   ├── costs.py                   [C] CostModel: спред (½ на сторону), проскальзывание,
 │   │   │                                  tp_penalty (чувствительность), метки GROSS/NET (ADR-016)
 │   │   ├── dividends.py               [C] дивидендный календарь: отсечка по `last_buy_date` и режиму
@@ -205,6 +209,8 @@ p_selima_v8.1/
 │   ├── test_walk_forward.py           walk-forward: окна, изоляция параметров, warmup, пропуск окон
 │   ├── test_costs.py                  издержки: спред/проскальзывание, TP-лимитка, конфиг, GROSS/NET
 │   ├── test_exit_policy.py            TP/SL: резолв из tp_sl.json, ошибки без дефолтов, хеш конфига
+│   ├── test_exit_rules.py             BarExitRule: выход по времени, стоп по закрытию на следующем
+│   │                                  открытии, режим by_rule, exit_rule=None байт-в-байт прежний
 │   ├── test_null_test.py              null-тест: случайные входы, контроль без издержек, вердикты
 │   ├── test_heatmap.py                heatmap: скоринг в bps, все ветки плато, train-изоляция, отчёты
 │   ├── test_hypothesis_log.py         журнал гипотез: append-only, глобальный счётчик, квартальный бюджет

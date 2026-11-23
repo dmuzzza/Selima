@@ -24,9 +24,12 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
+
+from src.backtest.exit_rules import BarExitRule, build_exit_rule
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +50,10 @@ class ExitPolicy(Protocol):
     @property
     def sl_percent(self) -> float:
         """Stop loss distance, percent of the entry price."""
+
+    @property
+    def exit_rule(self) -> BarExitRule | None:
+        """Bar-level rule when exits are not percentage TP/SL; None otherwise."""
 
     def levels(self, entry_price: float, is_long: bool) -> tuple[float, float]:
         """Return `(tp_level, sl_level)` for the given entry price."""
@@ -81,11 +88,59 @@ class PercentExitPolicy:
             sl_level = entry_price * (1 + self.sl_percent / 100.0)
         return tp_level, sl_level
 
+    @property
+    def exit_rule(self) -> None:
+        """Percentage exits are level-based, so there is no bar rule."""
+        return None
+
     def describe(self) -> dict:
         return {
             "mode": "percent",
             "tp_percent": self.tp_percent,
             "sl_percent": self.sl_percent,
+            "source": self.source,
+            "tp_sl_version": self.fingerprint,
+        }
+
+
+@dataclass(frozen=True)
+class ByRuleExitPolicy:
+    """Exits defined by a bar rule (time exit, close-based stop), not percentages.
+
+    `tp_percent`/`sl_percent` are zero and `levels()` returns levels that never
+    trigger: the rule decides every exit. The percentages exist only because the
+    protocol carries them; a report must print `describe()`, which states the
+    rule instead of a pair of numbers that would be meaningless here.
+    """
+
+    rule: BarExitRule
+    source: str = "config"
+    fingerprint: str | None = None
+
+    @property
+    def tp_percent(self) -> float:
+        """No percentage take profit: the rule decides the exits."""
+        return 0.0
+
+    @property
+    def sl_percent(self) -> float:
+        """No percentage stop: the rule decides the exits."""
+        return 0.0
+
+    @property
+    def exit_rule(self) -> BarExitRule:
+        return self.rule
+
+    def levels(self, entry_price: float, is_long: bool) -> tuple[float, float]:
+        """Levels that never trigger: `high >= inf` and `low <= -inf` are false."""
+        if is_long:
+            return math.inf, -math.inf
+        return -math.inf, math.inf
+
+    def describe(self) -> dict:
+        return {
+            "mode": "by_rule",
+            "rule": self.rule.describe(),
             "source": self.source,
             "tp_sl_version": self.fingerprint,
         }
@@ -115,7 +170,7 @@ class ExitPolicyConfig:
 
     def for_strategy(
         self, strategy_code: str, timeframe: str, ticker: str | None
-    ) -> PercentExitPolicy:
+    ) -> ExitPolicy:
         """Resolve the policy; raise `MissingExitPolicyError` if the key is absent."""
         block = self.strategies.get(strategy_code)
         if block is None:
@@ -151,6 +206,19 @@ class ExitPolicyConfig:
                 tp, sl, source=f"tp_sl.json:{timeframe}/{key}", fingerprint=self.fingerprint
             )
 
+        if mode == "by_rule":
+            table = block.get("by_timeframe") or {}
+            spec = table.get(timeframe)
+            if spec is None:
+                raise MissingExitPolicyError(
+                    f"no exit rule for strategy '{strategy_code}' timeframe '{timeframe}' "
+                    f"in {self.path}; known timeframes: {', '.join(sorted(table)) or '<none>'}"
+                )
+            rule = build_exit_rule(spec, where=f"{strategy_code}/{timeframe}")
+            return ByRuleExitPolicy(
+                rule, source=f"tp_sl.json:{timeframe}", fingerprint=self.fingerprint
+            )
+
         if mode == "by_timeframe":
             table = block.get("by_timeframe") or {}
             pair = table.get(timeframe)
@@ -166,7 +234,7 @@ class ExitPolicyConfig:
 
         raise ValueError(
             f"strategy '{strategy_code}' in {self.path}: unknown mode {mode!r} "
-            "(expected 'by_ticker' or 'by_timeframe')"
+            "(expected 'by_ticker', 'by_timeframe' or 'by_rule')"
         )
 
     def describe(self, strategy_code: str, timeframe: str, ticker: str | None) -> dict:
@@ -232,7 +300,7 @@ def resolve_exit_policy(
     ticker: str | None = None,
     config: dict | None = None,
     path: Path | str = DEFAULT_EXIT_POLICY_PATH,
-) -> PercentExitPolicy:
+) -> ExitPolicy:
     """Pick the policy for one strategy run.
 
     Order:
