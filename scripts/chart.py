@@ -40,7 +40,9 @@ from src.market_data.models import Candle  # noqa: E402
 from src.market_data.preparation import prepare_candles  # noqa: E402
 from src.market_data.timeframe import Timeframe  # noqa: E402
 from src.strategies.strategy_factory import StrategyFactory  # noqa: E402
+from src.visualization.adaptive_ma import deadband_ma, sma  # noqa: E402
 from src.visualization.candles_chart import (  # noqa: E402
+    LineOverlay,
     build_figure,
     summary_line,
     write_html,
@@ -54,6 +56,9 @@ THRESHOLDS_PATH = ROOT / "config" / "validation.json"
 COSTS_PATH = ROOT / "config" / "costs.json"
 DEFAULT_OUT_DIR = ROOT / "out"
 DEFAULT_STRATEGY = "dual_ma_crossover_after_testing"
+#: Hard cap on the bars written into one file: 1000 bars is a readable window
+#: (~6 months of 4h) and keeps the file small enough to open and draw on.
+DEFAULT_MAX_BARS = 1000
 
 
 def load_instruments(path: Path) -> dict[str, dict]:
@@ -91,10 +96,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="candles only: no signals and no trades",
     )
     parser.add_argument(
+        "--adaptive-ma",
+        default=None,
+        metavar="PERIOD:PCT",
+        help=(
+            "draw the baseline MA and both deadband variants, e.g. 20:1.0 "
+            "(period 20, deadband 1 percent); ADR-040"
+        ),
+    )
+    parser.add_argument(
         "--max-bars",
         type=int,
-        default=20000,
-        help="keep the last N bars of the window, 0 for no limit (default 20000)",
+        default=DEFAULT_MAX_BARS,
+        help=(
+            f"keep the last N bars of the window, 0 for no limit "
+            f"(default {DEFAULT_MAX_BARS})"
+        ),
     )
     parser.add_argument(
         "--no-weekend-marks",
@@ -144,8 +161,70 @@ def clip_window(
         and (end is None or candle.open_time.date() <= end)
     ]
     if max_bars and len(window) > max_bars:
+        logger.info(
+            "window clipped to the last %d of %d bars", max_bars, len(window)
+        )
         window = window[-max_bars:]
     return window
+
+
+def parse_adaptive(value: str | None) -> tuple[int, float] | None:
+    """`PERIOD:PCT` -> (period, percent); both positive."""
+    if value is None:
+        return None
+    period_raw, _, pct_raw = value.partition(":")
+    try:
+        period = int(period_raw)
+        threshold = float(pct_raw)
+    except ValueError as exc:
+        raise SystemExit(
+            f"bad --adaptive-ma {value!r}, expected PERIOD:PCT, e.g. 20:1.0"
+        ) from exc
+    if period <= 0 or threshold <= 0:
+        raise SystemExit(f"--adaptive-ma values must be positive, got {value!r}")
+    return period, threshold
+
+
+def build_overlays(
+    full: list[Candle],
+    window: list[Candle],
+    period: int,
+    threshold: float,
+) -> list[LineOverlay]:
+    """Baseline MA and both deadband variants, aligned to the display window.
+
+    Indicators are computed on the full prepared series and then cut to the
+    window by `open_time`: computing them on the window alone would start every
+    line with a warmup gap and move the values at the left edge.
+    """
+    closes = [candle.close for candle in full]
+    series = {
+        f"SMA{period}": sma(closes, period),
+        f"deadband pairwise {threshold:g}%": deadband_ma(
+            closes, period, threshold, mode="pairwise"
+        ),
+        f"deadband cumulative {threshold:g}%": deadband_ma(
+            closes, period, threshold, mode="cumulative"
+        ),
+    }
+    position = {candle.open_time: index for index, candle in enumerate(full)}
+    indices = [position[candle.open_time] for candle in window]
+
+    styles = {
+        f"SMA{period}": ("#7f8c8d", 1.2, "dash"),
+        f"deadband pairwise {threshold:g}%": ("#1f6fb2", 1.8, "solid"),
+        f"deadband cumulative {threshold:g}%": ("#d9791b", 1.8, "solid"),
+    }
+    return [
+        LineOverlay(
+            name=name,
+            values=[values[index] for index in indices],
+            color=styles[name][0],
+            width=styles[name][1],
+            dash=styles[name][2],
+        )
+        for name, values in series.items()
+    ]
 
 
 def output_path(args: argparse.Namespace, ticker: str) -> Path:
@@ -198,9 +277,16 @@ def chart_one(
     ]
     ex_bars = dividends.get(ticker, ())
 
+    overlays: list[LineOverlay] = []
+    if args.adaptive:
+        period, threshold = args.adaptive
+        overlays = build_overlays(candles, window, period, threshold)
+
     summary = summary_line(
         visible_trades, ticker=ticker, timeframe=args.tf, bars=len(window)
     )
+    if args.adaptive:
+        summary = f"{summary} · MA{args.adaptive[0]} deadband {args.adaptive[1]:g}%"
     if not costs.is_tradable:
         summary = f"{summary} · GROSS (zero-cost model)"
     title_note = f"{summary} · {note}" if note else summary
@@ -212,6 +298,7 @@ def chart_one(
         trades=visible_trades,
         signals=visible_signals,
         ex_bars=ex_bars,
+        overlays=overlays,
         weekend_marks=not args.no_weekend_marks,
         title_note=title_note,
     )
@@ -228,6 +315,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args.from_date = parse_date(args.from_date)
     args.to_date = parse_date(args.to_date)
+    args.adaptive = parse_adaptive(args.adaptive_ma)
     load_dotenv(ROOT / ".env")
 
     instruments = load_instruments(INSTRUMENTS_PATH)

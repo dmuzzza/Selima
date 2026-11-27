@@ -10,6 +10,7 @@ import pytest
 from src.market_data.models import Candle
 from src.strategies.base_strategy import Signal, Trade
 from src.visualization.candles_chart import (
+    LineOverlay,
     build_figure,
     msk_weekday,
     summary_line,
@@ -262,6 +263,37 @@ def test_ex_bar_outside_the_series_is_ignored():
     )
 
     assert trace(fig, "ex-dividend") is None
+
+
+# ── indicator overlays ─────────────────────────────────────────────────────
+
+
+def test_overlay_line_is_drawn_with_its_own_style():
+    candles = make_candles([1.0, 2.0, 3.0])
+    overlay = LineOverlay(
+        name="SMA2",
+        values=[None, 1.5, 2.5],
+        color="#123456",
+        width=2.0,
+        dash="dash",
+    )
+
+    fig = build_figure(
+        candles, ticker="SBER", timeframe="1h", overlays=[overlay]
+    )
+
+    line = trace(fig, "SMA2")
+    assert line.y == (None, 1.5, 2.5)
+    assert line.line.color == "#123456"
+    assert line.line.dash == "dash"
+
+
+def test_overlay_length_must_match_the_series():
+    candles = make_candles([1.0, 2.0])
+    overlay = LineOverlay(name="bad", values=[1.0], color="#000000")
+
+    with pytest.raises(ValueError, match="1 values for 2 bars"):
+        build_figure(candles, ticker="SBER", timeframe="1h", overlays=[overlay])
 
 
 # ── statistics ─────────────────────────────────────────────────────────────

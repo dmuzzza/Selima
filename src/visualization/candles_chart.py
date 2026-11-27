@@ -8,7 +8,8 @@ the candles themselves:
 - strategy signals (triangles on the signal bar);
 - backtest trades (entry, exit, holding line, TP/SL when the levels are finite);
 - dividend ex-bars from `config/dividends.json`, applied events only;
-- weekend bars by the MSK weekday (ADR-031), not by `candle_source`.
+- weekend bars by the MSK weekday (ADR-031), not by `candle_source`;
+- indicator overlays passed by the caller (`LineOverlay`, ADR-040).
 
 The module is pure: no database, no network, no clock. The caller passes the
 same series the backtest sees (`prepare_candles()`), so the picture and the
@@ -23,6 +24,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -33,6 +35,22 @@ from src.market_data.models import Candle
 from src.strategies.base_strategy import Signal, Trade
 
 MSK = timezone(timedelta(hours=3))
+
+
+@dataclass(frozen=True)
+class LineOverlay:
+    """One extra line over the candles, aligned with the series by index.
+
+    Used for indicator comparisons (baseline MA against the deadband line,
+    ADR-040): the caller decides the colour, so the same figure can show several
+    variants without the chart module knowing what they mean.
+    """
+
+    name: str
+    values: Sequence[float | None]
+    color: str
+    width: float = 1.4
+    dash: str = "solid"
 
 #: Modebar configuration written into the HTML: drawing tools and a PNG export.
 DRAW_CONFIG: dict = {
@@ -131,6 +149,32 @@ def _add_candles(fig: go.Figure, candles: Sequence[Candle]) -> None:
         row=2,
         col=1,
     )
+
+
+def _add_overlays(
+    fig: go.Figure, candles: Sequence[Candle], overlays: Sequence[LineOverlay]
+) -> None:
+    """Extra lines over the candles; `None` gaps are skipped, not zero-filled."""
+    times = [candle.open_time for candle in candles]
+    for overlay in overlays:
+        if len(overlay.values) != len(candles):
+            raise ValueError(
+                f"overlay {overlay.name!r} has {len(overlay.values)} values "
+                f"for {len(candles)} bars"
+            )
+        fig.add_trace(
+            go.Scatter(
+                x=times,
+                y=list(overlay.values),
+                mode="lines",
+                name=overlay.name,
+                line=dict(color=overlay.color, width=overlay.width, dash=overlay.dash),
+                connectgaps=False,
+                hovertemplate=f"{overlay.name} %{{y:.2f}}<extra></extra>",
+            ),
+            row=1,
+            col=1,
+        )
 
 
 def _add_signals(fig: go.Figure, signals: Sequence[Signal]) -> None:
@@ -320,6 +364,7 @@ def build_figure(
     trades: Sequence[Trade] = (),
     signals: Sequence[Signal] = (),
     ex_bars: Sequence[datetime] = (),
+    overlays: Sequence[LineOverlay] = (),
     weekend_marks: bool = True,
     title_note: str = "",
 ) -> go.Figure:
@@ -357,6 +402,7 @@ def build_figure(
         return fig
 
     _add_candles(fig, candles)
+    _add_overlays(fig, candles, overlays)
     _add_signals(fig, signals)
     _add_trades(fig, trades)
     _add_ex_bars(fig, candles, ex_bars)

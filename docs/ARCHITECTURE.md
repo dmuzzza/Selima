@@ -199,11 +199,15 @@ p_selima_v8.1/
 │   │   └── backtester.py              [L] отдельный движок бэктеста (не используется стратегиями)
 │   ├── storage/models.py              [L] устаревшая ORM-модель "marketdata"
 │   ├── visualization/
-│   │   └── candles_chart.py           [C] статический HTML-график для ручных гипотез:
-│   │                                      свечи, объём, сигналы, сделки (hover: pnl, bps,
-│   │                                      exit_reason), конечные TP/SL, экс-даты, weekend-бары
-│   │                                      по MSK-дню недели; `summary_line()`, `write_html()`
-│   │                                      с инструментами рисования (ADR-039)
+│   │   ├── candles_chart.py           [C] статический HTML-график для ручных гипотез:
+│   │   │                                  свечи, объём, сигналы, сделки (hover: pnl, bps,
+│   │   │                                  exit_reason), конечные TP/SL, экс-даты, weekend-бары
+│   │   │                                  по MSK-дню недели, произвольные линии-оверлеи;
+│   │   │                                  `summary_line()`, `write_html()` с инструментами
+│   │   │                                  рисования (ADR-039)
+│   │   └── adaptive_ma.py             [C] `sma()` + `deadband_ma()`: MA с мёртвой зоной,
+│   │                                      режимы pairwise / cumulative, причинный фильтр
+│   │                                      (ADR-040)
 │   └── utils/
 │       ├── crypto.py                  [C] Fernet: encrypt/decrypt/hash account_id
 │       └── masking.py                 [C] mask_account_id() для логов
@@ -254,7 +258,9 @@ p_selima_v8.1/
 │   │                                  исключений KNOWN_DIVERGENCES (ADR-027); общая подготовка
 │   │                                  свечей и отсутствие entry_filter (ADR-028)
 │   ├── test_chart.py                  график: слои, число маркеров, weekend по MSK-дню недели,
-│   │                                  экс-бар, пустой ряд, by_rule без TP/SL, запись HTML (ADR-039)
+│   │                                  экс-бар, пустой ряд, by_rule без TP/SL, оверлеи, запись HTML (ADR-039)
+│   ├── test_adaptive_ma.py            адаптивная MA: прогрев, оба режима сглаживания, проход
+│   │                                  большого шага, причинность, валидация (ADR-040)
 │
 ├── dashboard/                         [C] актуальный дашборд
 │   ├── app.py                         точка входа: Dash, init data layer
