@@ -50,6 +50,32 @@ def sma(values: Sequence[float | None], period: int) -> list[float | None]:
     return result
 
 
+def ema(values: Sequence[float], period: int) -> list[float | None]:
+    """Exponential moving average, seeded with the first SMA window.
+
+    The first `period - 1` entries are `None`. Seeding with the SMA of the first
+    window is the convention every charting package uses, so the line matches a
+    terminal: a bare first-value seed would drift for dozens of bars.
+
+    Causal like `sma`: the value at bar `i` depends on bars `<= i` only.
+    """
+    if period <= 0:
+        raise ValueError(f"period must be positive, got {period}")
+
+    result: list[float | None] = [None] * len(values)
+    if len(values) < period:
+        return result
+
+    seed = sum(values[:period]) / period
+    result[period - 1] = seed
+    alpha = 2.0 / (period + 1)
+    previous = seed
+    for index in range(period, len(values)):
+        previous = values[index] * alpha + previous * (1.0 - alpha)
+        result[index] = previous
+    return result
+
+
 def _step_ratio(previous: float, current: float) -> float:
     """Relative step; a zero or negative reference makes any move a break."""
     if previous <= 0:

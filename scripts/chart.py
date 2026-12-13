@@ -2,12 +2,24 @@
 
     uv run python scripts/chart.py --ticker SBER --tf 4h --from 2025-01-01
     uv run python scripts/chart.py --tickers SBER,GAZP,LKOH --strategy dual_ma_crossover_after_testing
+    uv run python scripts/chart.py --ticker T --tf 1h,4h,1d --no-strategy --swings 3:3
 
 Reads PostgreSQL only: `HistoryManager(broker=None)`, no token, no network. The
 series is prepared by `prepare_candles()` before anything else, so the picture
 shows exactly the bars the backtest sees (ADR-028). The strategy is run on the
 full history for indicator warmup; `--from/--to/--max-bars` clip the display
 window only.
+
+`--swings LEFT:RIGHT` marks body-based swing highs and lows, thinned by a
+zig-zag threshold per timeframe (`--swing-thresholds`, defaults in
+`DEFAULT_SWING_THRESHOLDS`, ADR-041). A list of timeframes (`--tf 1h,4h,1d`)
+produces one HTML file with a dropdown switcher instead of one file per
+timeframe; that mode draws candles, volume and swings only.
+
+`--weekend-style` picks how weekend bars are shown (black repaint by default),
+`--price-grid` draws horizontal lines at round prices: `auto` chooses the step
+from 1, 2, 5, 10, 20, 25, 50, 100, ... keeping at most 15 lines, a number sets
+the step exactly (`--price-grid 1` = every whole ruble), `none` disables it.
 
 Costs come from `config/costs.json` per ticker, the same model the reports use,
 so the hover numbers are the report numbers.
@@ -42,11 +54,15 @@ from src.market_data.timeframe import Timeframe  # noqa: E402
 from src.strategies.strategy_factory import StrategyFactory  # noqa: E402
 from src.visualization.adaptive_ma import deadband_ma, sma  # noqa: E402
 from src.visualization.candles_chart import (  # noqa: E402
+    ChartSeries,
     LineOverlay,
     build_figure,
+    build_multi_figure,
     summary_line,
+    swing_markers,
     write_html,
 )
+from src.visualization.swings import find_swings  # noqa: E402
 
 logger = logging.getLogger("chart")
 
@@ -59,6 +75,11 @@ DEFAULT_STRATEGY = "dual_ma_crossover_after_testing"
 #: Hard cap on the bars written into one file: 1000 bars is a readable window
 #: (~6 months of 4h) and keeps the file small enough to open and draw on.
 DEFAULT_MAX_BARS = 1000
+#: Zig-zag threshold per timeframe, in percent of the previous swing price.
+#: Smaller moves are noise on that timeframe and are not marked (ADR-041).
+DEFAULT_SWING_THRESHOLDS = {"1h": 0.5, "4h": 1.0, "1d": 2.0}
+#: Fallback for timeframes without their own entry (30m, 1w).
+DEFAULT_SWING_THRESHOLD = 1.0
 
 
 def load_instruments(path: Path) -> dict[str, dict]:
@@ -80,8 +101,33 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--tf",
         default="4h",
-        choices=[timeframe.value for timeframe in Timeframe],
-        help="timeframe (default 4h)",
+        help=(
+            "timeframe or comma-separated list, e.g. 1h,4h,1d; a list produces "
+            "one HTML with a dropdown switcher (default 4h)"
+        ),
+    )
+    parser.add_argument(
+        "--swings",
+        default="3:3",
+        metavar="LEFT:RIGHT",
+        help=(
+            "mark body-based swing highs/lows: bars on each side that must stay "
+            "below/above the pivot body (default 3:3, ADR-041)"
+        ),
+    )
+    parser.add_argument(
+        "--swing-thresholds",
+        default=None,
+        metavar="TF=PCT,...",
+        help=(
+            "zig-zag filter per timeframe, e.g. 1h=0.5,4h=1.0,1d=2.0 "
+            f"(default {','.join(f'{tf}={pct:g}' for tf, pct in DEFAULT_SWING_THRESHOLDS.items())})"
+        ),
+    )
+    parser.add_argument(
+        "--no-swings",
+        action="store_true",
+        help="candles only: do not mark swing highs/lows",
     )
     parser.add_argument("--from", dest="from_date", default=None, help="window start, YYYY-MM-DD")
     parser.add_argument("--to", dest="to_date", default=None, help="window end, YYYY-MM-DD")
@@ -114,9 +160,23 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
-        "--no-weekend-marks",
-        action="store_true",
-        help="hide the weekend-bar markers (ADR-031)",
+        "--weekend-style",
+        default="black",
+        choices=["black", "markers", "none"],
+        help=(
+            "weekend bars: 'black' repaints the candles, 'markers' draws the old "
+            "open squares, 'none' hides them (default black)"
+        ),
+    )
+    parser.add_argument(
+        "--price-grid",
+        default="auto",
+        metavar="STEP|auto|none",
+        help=(
+            "horizontal lines at round prices: 'auto' picks a step from "
+            "1,2,5,10,20,25,50,100,... keeping <=15 lines, a number sets the step "
+            "exactly (1 = whole rubles), 'none' disables the grid (default auto)"
+        ),
     )
     parser.add_argument(
         "--no-dividends",
@@ -166,6 +226,79 @@ def clip_window(
         )
         window = window[-max_bars:]
     return window
+
+
+def parse_timeframes(value: str) -> list[str]:
+    """`1h,4h,1d` -> ordered list without duplicates; unknown values are fatal."""
+    valid = [timeframe.value for timeframe in Timeframe]
+    parts = [part.strip() for part in value.split(",") if part.strip()]
+    if not parts:
+        raise SystemExit("--tf needs at least one timeframe")
+    unknown = [part for part in parts if part not in valid]
+    if unknown:
+        raise SystemExit(
+            f"unknown timeframe(s): {', '.join(unknown)}; use {', '.join(valid)}"
+        )
+    ordered: list[str] = []
+    for part in parts:
+        if part not in ordered:
+            ordered.append(part)
+    return ordered
+
+
+def parse_swings(value: str) -> tuple[int, int]:
+    """`LEFT:RIGHT` -> (left, right), both >= 1."""
+    left_raw, _, right_raw = value.partition(":")
+    try:
+        left, right = int(left_raw), int(right_raw)
+    except ValueError as exc:
+        raise SystemExit(f"bad --swings {value!r}, expected LEFT:RIGHT, e.g. 3:3") from exc
+    if left < 1 or right < 1:
+        raise SystemExit(f"--swings values must be >= 1, got {value!r}")
+    return left, right
+
+
+def parse_swing_thresholds(value: str | None) -> dict[str, float]:
+    """`TF=PCT,...` merged over the defaults; a bad entry is fatal."""
+    thresholds = dict(DEFAULT_SWING_THRESHOLDS)
+    if value is None:
+        return thresholds
+    for chunk in value.split(","):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        timeframe, _, pct_raw = chunk.partition("=")
+        timeframe = timeframe.strip()
+        try:
+            pct = float(pct_raw)
+        except ValueError as exc:
+            raise SystemExit(
+                f"bad --swing-thresholds entry {chunk!r}, expected TF=PCT, e.g. 4h=1.0"
+            ) from exc
+        if not timeframe or pct < 0:
+            raise SystemExit(
+                f"bad --swing-thresholds entry {chunk!r}, expected TF=PCT with PCT >= 0"
+            )
+        thresholds[timeframe] = pct
+    return thresholds
+
+
+def parse_price_grid(value: str) -> tuple[bool, float | None]:
+    """`auto` / `none` / `STEP` -> (enabled, explicit step or None)."""
+    text = value.strip().lower()
+    if text in ("auto", ""):
+        return True, None
+    if text == "none":
+        return False, None
+    try:
+        step = float(text)
+    except ValueError as exc:
+        raise SystemExit(
+            f"bad --price-grid {value!r}, expected auto, none or a number, e.g. 1"
+        ) from exc
+    if step <= 0:
+        raise SystemExit(f"--price-grid step must be > 0, got {value!r}")
+    return True, step
 
 
 def parse_adaptive(value: str | None) -> tuple[int, float] | None:
@@ -227,12 +360,12 @@ def build_overlays(
     ]
 
 
-def output_path(args: argparse.Namespace, ticker: str) -> Path:
+def output_path(args: argparse.Namespace, ticker: str, timeframes: list[str]) -> Path:
     if args.out:
         if args.tickers:
             raise SystemExit("--out works with a single ticker; use --out-dir for a list")
         return Path(args.out)
-    return Path(args.out_dir) / f"{ticker}_{args.tf}.html"
+    return Path(args.out_dir) / f"{ticker}_{'-'.join(timeframes)}.html"
 
 
 def chart_one(
@@ -243,6 +376,7 @@ def chart_one(
 ) -> Path:
     """Build and write one file; returns its path."""
     costs = load_costs(args.costs_file).for_ticker(ticker)
+    timeframe = args.timeframes[0]
 
     trades = []
     signals = []
@@ -250,7 +384,7 @@ def chart_one(
     if not args.no_strategy:
         strategy = StrategyFactory.create(
             args.strategy,
-            args.tf,
+            timeframe,
             config={"ticker": ticker, "costs": costs},
         )
         result = strategy.run(candles)
@@ -282,11 +416,23 @@ def chart_one(
         period, threshold = args.adaptive
         overlays = build_overlays(candles, window, period, threshold)
 
+    markers = []
+    swing_note = ""
+    if not args.no_swings:
+        left, right = args.swings
+        swing_pct = args.swing_thresholds.get(timeframe, DEFAULT_SWING_THRESHOLD)
+        swings = find_swings(candles, left=left, right=right, min_move_pct=swing_pct)
+        visible_swings = [swing for swing in swings if start <= swing.time <= end]
+        markers = swing_markers(visible_swings)
+        swing_note = f"swings {left}:{right} {swing_pct:g}%"
+
     summary = summary_line(
-        visible_trades, ticker=ticker, timeframe=args.tf, bars=len(window)
+        visible_trades, ticker=ticker, timeframe=timeframe, bars=len(window)
     )
     if args.adaptive:
         summary = f"{summary} · MA{args.adaptive[0]} deadband {args.adaptive[1]:g}%"
+    if swing_note:
+        summary = f"{summary} · {swing_note}"
     if not costs.is_tradable:
         summary = f"{summary} · GROSS (zero-cost model)"
     title_note = f"{summary} · {note}" if note else summary
@@ -294,17 +440,73 @@ def chart_one(
     fig = build_figure(
         window,
         ticker=ticker,
-        timeframe=args.tf,
+        timeframe=timeframe,
         trades=visible_trades,
         signals=visible_signals,
         ex_bars=ex_bars,
         overlays=overlays,
-        weekend_marks=not args.no_weekend_marks,
+        markers=markers,
+        weekend_style=args.weekend_style,
+        price_grid=args.price_grid[0],
+        price_grid_step=args.price_grid[1],
         title_note=title_note,
     )
-    path = write_html(fig, output_path(args, ticker), offline=args.offline)
+    path = write_html(fig, output_path(args, ticker, args.timeframes), offline=args.offline)
     logger.info("%s: %s", ticker, summary)
     return path
+
+
+def chart_one_multi(
+    ticker: str,
+    candles_by_tf: dict[str, list[Candle]],
+    args: argparse.Namespace,
+) -> Path:
+    """One HTML with a timeframe dropdown: candles, volume, swing markers.
+
+    Signals and trades are not drawn here: this file exists to look at the
+    swing rule itself, before it becomes a strategy (ADR-041). Swings are
+    computed on the full prepared series and then cut to the window, so the
+    left edge has no warmup gap.
+    """
+    left, right = args.swings
+    series: list[ChartSeries] = []
+    for timeframe in args.timeframes:
+        candles = candles_by_tf[timeframe]
+        window = clip_window(candles, args.from_date, args.to_date, args.max_bars)
+        if not window:
+            raise SystemExit(f"{ticker}: the requested window has no bars at {timeframe}")
+        start, end = window[0].open_time, window[-1].open_time
+
+        markers = []
+        note = f"{len(window)} bars"
+        if not args.no_swings:
+            threshold = args.swing_thresholds.get(timeframe, DEFAULT_SWING_THRESHOLD)
+            swings = find_swings(
+                candles, left=left, right=right, min_move_pct=threshold
+            )
+            visible = [swing for swing in swings if start <= swing.time <= end]
+            markers = swing_markers(visible)
+            highs = sum(1 for swing in visible if swing.is_high)
+            lows = len(visible) - highs
+            note = (
+                f"{note} · swings {left}:{right} {threshold:g}% · "
+                f"{highs} high / {lows} low"
+            )
+        series.append(
+            ChartSeries(timeframe=timeframe, candles=window, markers=markers, note=note)
+        )
+        logger.info("%s %s: %s", ticker, timeframe, note)
+
+    fig = build_multi_figure(
+        series,
+        ticker=ticker,
+        weekend_style=args.weekend_style,
+        price_grid=args.price_grid[0],
+        price_grid_step=args.price_grid[1],
+    )
+    return write_html(
+        fig, output_path(args, ticker, args.timeframes), offline=args.offline
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -316,6 +518,18 @@ def main(argv: list[str] | None = None) -> int:
     args.from_date = parse_date(args.from_date)
     args.to_date = parse_date(args.to_date)
     args.adaptive = parse_adaptive(args.adaptive_ma)
+    args.timeframes = parse_timeframes(args.tf)
+    args.swings = parse_swings(args.swings)
+    args.swing_thresholds = parse_swing_thresholds(args.swing_thresholds)
+    args.price_grid = parse_price_grid(args.price_grid)
+    multi = len(args.timeframes) > 1
+    if multi and args.adaptive is not None:
+        raise SystemExit("--adaptive-ma works in single-timeframe mode only")
+    if multi and not args.no_strategy:
+        logger.info(
+            "multi-timeframe mode draws candles, volume and swings only; "
+            "--strategy is ignored"
+        )
     load_dotenv(ROOT / ".env")
 
     instruments = load_instruments(INSTRUMENTS_PATH)
@@ -330,27 +544,30 @@ def main(argv: list[str] | None = None) -> int:
             f"Tickers missing from config/instruments.json: {', '.join(unknown)}"
         )
 
-    timeframe = Timeframe(args.tf)
     history = HistoryManager(broker=None)  # type: ignore[arg-type]
 
-    candles_by_ticker: dict[str, list[Candle]] = {}
+    candles_by_ticker: dict[str, dict[str, list[Candle]]] = {}
     for ticker in tickers:
-        candles = prepare_candles(
-            history.get_candles(instruments[ticker]["figi"], timeframe), min_bars=1
-        )
-        if not candles:
-            raise SystemExit(
-                f"{ticker}: no candles in the market_data table for {args.tf}"
+        candles_by_tf: dict[str, list[Candle]] = {}
+        for timeframe in args.timeframes:
+            candles = prepare_candles(
+                history.get_candles(instruments[ticker]["figi"], Timeframe(timeframe)),
+                min_bars=1,
             )
-        candles_by_ticker[ticker] = candles
+            if not candles:
+                raise SystemExit(
+                    f"{ticker}: no candles in the market_data table for {timeframe}"
+                )
+            candles_by_tf[timeframe] = candles
+        candles_by_ticker[ticker] = candles_by_tf
 
     dividends: dict[str, tuple] = {}
-    if not args.no_dividends:
+    if not args.no_dividends and not multi:
         thresholds = load_dividend_thresholds(THRESHOLDS_PATH)
         calendar = load_dividends(DIVIDENDS_PATH)
         resolved = resolve_events(
             calendar,
-            candles_by_ticker,
+            {ticker: frames[args.timeframes[0]] for ticker, frames in candles_by_ticker.items()},
             gap_match_ratio=thresholds.gap_match_ratio,
             t1_settlement_switch=thresholds.t1_settlement_switch,
         )
@@ -358,7 +575,14 @@ def main(argv: list[str] | None = None) -> int:
 
     written: list[Path] = []
     for ticker in tickers:
-        written.append(chart_one(ticker, candles_by_ticker[ticker], args, dividends))
+        if multi:
+            written.append(chart_one_multi(ticker, candles_by_ticker[ticker], args))
+        else:
+            written.append(
+                chart_one(
+                    ticker, candles_by_ticker[ticker][args.timeframes[0]], args, dividends
+                )
+            )
 
     for path in written:
         print(path)

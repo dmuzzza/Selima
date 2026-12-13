@@ -8,8 +8,14 @@ the candles themselves:
 - strategy signals (triangles on the signal bar);
 - backtest trades (entry, exit, holding line, TP/SL when the levels are finite);
 - dividend ex-bars from `config/dividends.json`, applied events only;
-- weekend bars by the MSK weekday (ADR-031), not by `candle_source`;
-- indicator overlays passed by the caller (`LineOverlay`, ADR-040).
+- weekend bars: repainted black by default (`weekend_style="black"`), or the old
+  open squares (`"markers"`), or hidden (`"none"`); the MSK weekday decides,
+  not `candle_source` (ADR-031);
+- indicator overlays passed by the caller (`LineOverlay`, ADR-040);
+- point layers (`MarkerOverlay`): swing highs and lows as circles, the last,
+  unconfirmed swing as an open circle (ADR-041);
+- an optional horizontal grid at round prices (`price_levels`), drawn as
+  full-width shapes so a level stays put while panning.
 
 The module is pure: no database, no network, no clock. The caller passes the
 same series the backtest sees (`prepare_candles()`), so the picture and the
@@ -33,6 +39,7 @@ from plotly.subplots import make_subplots
 
 from src.market_data.models import Candle
 from src.strategies.base_strategy import Signal, Trade
+from src.visualization.swings import Swing
 
 MSK = timezone(timedelta(hours=3))
 
@@ -52,6 +59,39 @@ class LineOverlay:
     width: float = 1.4
     dash: str = "solid"
 
+
+@dataclass(frozen=True)
+class MarkerOverlay:
+    """Point markers over the candles (swing highs/lows, ADR-041).
+
+    The caller decides which points and how they look; the chart module only
+    draws them, so the same figure can show any detector without knowing what
+    it means.
+    """
+
+    name: str
+    xs: Sequence[datetime]
+    ys: Sequence[float]
+    color: str
+    symbol: str = "circle"
+    size: float = 9
+    text: Sequence[str] = ()
+
+
+@dataclass(frozen=True)
+class ChartSeries:
+    """One timeframe inside a multi-timeframe figure (ADR-041).
+
+    Only the series of the active dropdown entry is visible; the rest are
+    carried in the same file so switching costs no regeneration.
+    """
+
+    timeframe: str
+    candles: Sequence[Candle]
+    markers: Sequence[MarkerOverlay] = ()
+    note: str = ""
+
+
 #: Modebar configuration written into the HTML: drawing tools and a PNG export.
 DRAW_CONFIG: dict = {
     "displaylogo": False,
@@ -64,6 +104,76 @@ _LONG_COLOR = "#1f7a3f"
 _SHORT_COLOR = "#b03a2e"
 _EX_DIVIDEND_COLOR = "#c8a000"
 _WEEKEND_COLOR = "#7f8c8d"
+_BLACK_BAR = "#111111"
+_GRID_COLOR = "#d9d9d9"
+
+#: Weekend layer styles: `none` hides it, `markers` keeps the old open squares,
+#: `black` repaints the weekend candles themselves (the default in the
+#: multi-timeframe figure: squares sit on top of the swings and distract).
+WEEKEND_STYLES = ("none", "markers", "black")
+
+#: Steps for the horizontal price grid, coarsest last: the automatic step is
+#: the finest one that keeps the number of lines at or below the target.
+NICE_PRICE_STEPS = (1.0, 2.0, 5.0, 10.0, 20.0, 25.0, 50.0, 100.0, 200.0, 250.0,
+                    500.0, 1000.0, 2000.0, 2500.0, 5000.0)
+
+
+def price_levels(
+    low: float,
+    high: float,
+    *,
+    step: float | None = None,
+    max_lines: int = 15,
+) -> list[float]:
+    """Round price levels between `low` and `high`, both ends included.
+
+    `step=None` picks the finest entry of `NICE_PRICE_STEPS` that yields at most
+    `max_lines` lines, so a 3000-ruble stock gets a 250-ruble grid instead of
+    3000 unit lines. An explicit `step` is honoured as given (`step=1` gives
+    exactly the whole rubles).
+    """
+    if high <= low:
+        return []
+    if max_lines < 1:
+        raise ValueError(f"max_lines must be >= 1, got {max_lines}")
+    if step is None:
+        span = high - low
+        # `span / step` is the number of intervals; the grid has one line more.
+        step = next(
+            (
+                candidate
+                for candidate in NICE_PRICE_STEPS
+                if span / candidate <= max_lines - 1
+            ),
+            NICE_PRICE_STEPS[-1],
+        )
+    if step <= 0:
+        raise ValueError(f"step must be > 0, got {step}")
+
+    levels: list[float] = []
+    value = math.ceil(low / step - 1e-9) * step
+    while value <= high + 1e-9:
+        levels.append(round(value, 10))
+        value += step
+    return levels
+
+
+def _price_grid_shapes(levels: Sequence[float]) -> list[dict]:
+    """Full-width horizontal lines: `xref=paper` survives panning and zooming."""
+    return [
+        dict(
+            type="line",
+            xref="paper",
+            x0=0.0,
+            x1=1.0,
+            yref="y",
+            y0=level,
+            y1=level,
+            line=dict(color=_GRID_COLOR, width=0.8),
+            layer="below",
+        )
+        for level in levels
+    ]
 
 
 def msk_weekday(moment: datetime) -> int:
@@ -175,6 +285,68 @@ def _add_overlays(
             row=1,
             col=1,
         )
+
+
+def _add_markers(fig: go.Figure, marker: MarkerOverlay) -> None:
+    """Point layer over the candles; empty layers are skipped."""
+    if not marker.xs:
+        return
+    fig.add_trace(
+        go.Scatter(
+            x=list(marker.xs),
+            y=list(marker.ys),
+            mode="markers",
+            name=marker.name,
+            marker=dict(symbol=marker.symbol, size=marker.size, color=marker.color),
+            text=list(marker.text) or None,
+            hoverinfo="text" if marker.text else "y+x",
+        ),
+        row=1,
+        col=1,
+    )
+
+
+def swing_markers(swings: Sequence[Swing]) -> list[MarkerOverlay]:
+    """Two marker layers for the swings: highs above, lows below (ADR-041).
+
+    A provisional swing (the last one, not yet confirmed by bars to the right)
+    is drawn with an open symbol, so the eye does not treat it as settled.
+    """
+    layers: list[MarkerOverlay] = []
+    for kind, name, color in (
+        ("high", "swing high", _SHORT_COLOR),
+        ("low", "swing low", _LONG_COLOR),
+    ):
+        selected = [swing for swing in swings if swing.kind == kind]
+        confirmed = [swing for swing in selected if not swing.provisional]
+        provisional = [swing for swing in selected if swing.provisional]
+        if confirmed:
+            layers.append(
+                MarkerOverlay(
+                    name=name,
+                    xs=[swing.time for swing in confirmed],
+                    ys=[swing.price for swing in confirmed],
+                    color=color,
+                    symbol="circle",
+                    size=9,
+                    text=[f"{name} {swing.price:.2f}" for swing in confirmed],
+                )
+            )
+        if provisional:
+            layers.append(
+                MarkerOverlay(
+                    name=f"{name} provisional",
+                    xs=[swing.time for swing in provisional],
+                    ys=[swing.price for swing in provisional],
+                    color=color,
+                    symbol="circle-open",
+                    size=12,
+                    text=[
+                        f"{name} {swing.price:.2f} (provisional)" for swing in provisional
+                    ],
+                )
+            )
+    return layers
 
 
 def _add_signals(fig: go.Figure, signals: Sequence[Signal]) -> None:
@@ -330,6 +502,36 @@ def _add_ex_bars(
     )
 
 
+def _add_weekend_candles(fig: go.Figure, candles: Sequence[Candle]) -> None:
+    """Repaint weekend candles black instead of stacking markers on them.
+
+    A candlestick trace has one colour pair, so the weekend bars go into their
+    own trace and every other bar is `None`: Plotly skips those slots.
+    """
+    flags = weekend_flags(candles)
+    if not any(flags):
+        return
+
+    def keep(values: Sequence[float]) -> list[float | None]:
+        return [value if flag else None for value, flag in zip(values, flags, strict=True)]
+
+    fig.add_trace(
+        go.Candlestick(
+            x=[candle.open_time if flag else None for candle, flag in zip(candles, flags, strict=True)],
+            open=keep([candle.open for candle in candles]),
+            high=keep([candle.high for candle in candles]),
+            low=keep([candle.low for candle in candles]),
+            close=keep([candle.close for candle in candles]),
+            name="weekend bar",
+            increasing=dict(fillcolor=_BLACK_BAR, line=dict(color=_BLACK_BAR, width=0.5)),
+            decreasing=dict(fillcolor=_BLACK_BAR, line=dict(color=_BLACK_BAR, width=0.5)),
+            showlegend=False,
+        ),
+        row=1,
+        col=1,
+    )
+
+
 def _add_weekend_marks(fig: go.Figure, candles: Sequence[Candle]) -> None:
     flags = weekend_flags(candles)
     xs = [
@@ -365,10 +567,18 @@ def build_figure(
     signals: Sequence[Signal] = (),
     ex_bars: Sequence[datetime] = (),
     overlays: Sequence[LineOverlay] = (),
-    weekend_marks: bool = True,
+    markers: Sequence[MarkerOverlay] = (),
+    weekend_style: str = "markers",
+    price_grid: bool = False,
+    price_grid_step: float | None = None,
+    max_price_lines: int = 15,
     title_note: str = "",
 ) -> go.Figure:
     """Build the whole figure; an empty series yields a labelled empty chart."""
+    if weekend_style not in WEEKEND_STYLES:
+        raise ValueError(
+            f"weekend_style must be one of {', '.join(WEEKEND_STYLES)}, got {weekend_style!r}"
+        )
     fig = make_subplots(
         rows=2,
         cols=1,
@@ -402,12 +612,154 @@ def build_figure(
         return fig
 
     _add_candles(fig, candles)
+    if weekend_style == "black":
+        _add_weekend_candles(fig, candles)
+    elif weekend_style == "markers":
+        _add_weekend_marks(fig, candles)
     _add_overlays(fig, candles, overlays)
+    for marker in markers:
+        _add_markers(fig, marker)
     _add_signals(fig, signals)
     _add_trades(fig, trades)
     _add_ex_bars(fig, candles, ex_bars)
-    if weekend_marks:
-        _add_weekend_marks(fig, candles)
+    if price_grid:
+        fig.update_layout(
+            shapes=_price_grid_shapes(
+                price_levels(
+                    min(candle.low for candle in candles),
+                    max(candle.high for candle in candles),
+                    step=price_grid_step,
+                    max_lines=max_price_lines,
+                )
+            )
+        )
+
+    fig.update_yaxes(title_text="price", row=1, col=1)
+    fig.update_yaxes(title_text="volume", row=2, col=1, showgrid=False)
+    return fig
+
+
+def _series_title(ticker: str, series: ChartSeries) -> str:
+    title = f"{ticker} · {series.timeframe} · {len(series.candles)} bars"
+    return f"{title} · {series.note}" if series.note else title
+
+
+def build_multi_figure(
+    series: Sequence[ChartSeries],
+    *,
+    ticker: str,
+    weekend_style: str = "black",
+    price_grid: bool = True,
+    price_grid_step: float | None = None,
+    max_price_lines: int = 15,
+) -> go.Figure:
+    """One figure carrying several timeframes, switched by a dropdown (ADR-041).
+
+    Only the first series is visible on load; the others sit in the same HTML as
+    hidden traces, so switching costs no regeneration. The module stays pure:
+    every series is passed in already prepared.
+
+    The price grid is a set of `shape` lines, not traces: `xref=paper` keeps a
+    level drawn across the whole plot while panning. Shapes cannot be toggled by
+    trace visibility, so each dropdown button carries its own `shapes` list.
+    """
+    if not series:
+        raise ValueError("at least one series is required")
+    if weekend_style not in WEEKEND_STYLES:
+        raise ValueError(
+            f"weekend_style must be one of {', '.join(WEEKEND_STYLES)}, got {weekend_style!r}"
+        )
+
+    grid_shapes: list[list[dict]] = []
+    for item in series:
+        if not price_grid or not item.candles:
+            grid_shapes.append([])
+            continue
+        grid_shapes.append(
+            _price_grid_shapes(
+                price_levels(
+                    min(candle.low for candle in item.candles),
+                    max(candle.high for candle in item.candles),
+                    step=price_grid_step,
+                    max_lines=max_price_lines,
+                )
+            )
+        )
+
+    fig = make_subplots(
+        rows=2,
+        cols=1,
+        shared_xaxes=True,
+        vertical_spacing=0.03,
+        row_heights=[0.75, 0.25],
+    )
+    fig.update_layout(
+        title=_series_title(ticker, series[0]),
+        template="plotly_white",
+        hovermode="closest",
+        dragmode="pan",
+        legend=dict(orientation="h", y=1.02, x=0),
+        margin=dict(l=50, r=20, t=80, b=30),
+        shapes=grid_shapes[0],
+    )
+    fig.update_xaxes(rangeslider_visible=False)
+
+    owner: list[int] = []
+    for position, item in enumerate(series):
+        active = position == 0
+        start = len(fig.data)
+        _add_candles(fig, item.candles)
+        if weekend_style == "black":
+            _add_weekend_candles(fig, item.candles)
+        elif weekend_style == "markers":
+            _add_weekend_marks(fig, item.candles)
+        for marker in item.markers:
+            _add_markers(fig, marker)
+        owner.extend([position] * (len(fig.data) - start))
+
+        # Candle and volume layers are structural: no legend entry per
+        # timeframe. Marker layers share one legend group across timeframes,
+        # so a click hides them in every timeframe at once.
+        for index in range(start, len(fig.data)):
+            trace = fig.data[index]
+            trace.visible = active
+            if trace.name in ("OHLC", "Volume", "weekend bar"):
+                trace.showlegend = False
+            else:
+                trace.legendgroup = trace.name
+                trace.showlegend = position == 0
+
+    buttons = [
+        dict(
+            label=item.timeframe,
+            method="update",
+            args=[
+                {"visible": [index == position for index in owner]},
+                {
+                    "title": {"text": _series_title(ticker, item)},
+                    "xaxis.autorange": True,
+                    "yaxis.autorange": True,
+                    "shapes": grid_shapes[position],
+                },
+            ],
+        )
+        for position, item in enumerate(series)
+    ]
+    fig.update_layout(
+        updatemenus=[
+            dict(
+                type="dropdown",
+                direction="down",
+                x=1.0,
+                y=1.16,
+                xanchor="right",
+                yanchor="top",
+                showactive=True,
+                active=0,
+                buttons=buttons,
+            )
+        ]
+    )
 
     fig.update_yaxes(title_text="price", row=1, col=1)
     fig.update_yaxes(title_text="volume", row=2, col=1, showgrid=False)

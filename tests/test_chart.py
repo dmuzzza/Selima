@@ -13,6 +13,7 @@ from src.visualization.candles_chart import (
     LineOverlay,
     build_figure,
     msk_weekday,
+    price_levels,
     summary_line,
     trade_bps,
     weekend_flags,
@@ -230,11 +231,97 @@ def test_msk_weekday_converts_aware_utc_values():
 def test_weekend_markers_can_be_switched_off():
     candles = make_candles([1.0, 2.0], start=datetime(2026, 1, 10, 12, 0, tzinfo=MSK))
 
-    marked = build_figure(candles, ticker="SBER", timeframe="1h")
-    plain = build_figure(candles, ticker="SBER", timeframe="1h", weekend_marks=False)
+    marked = build_figure(candles, ticker="SBER", timeframe="1h", weekend_style="markers")
+    plain = build_figure(candles, ticker="SBER", timeframe="1h", weekend_style="none")
 
     assert len(trace(marked, "weekend bar").x) == 2
     assert trace(plain, "weekend bar") is None
+
+
+def test_weekend_style_black_repaints_only_the_weekend_bars():
+    candles = make_candles(
+        [1.0, 2.0, 3.0], start=datetime(2026, 1, 10, 12, 0, tzinfo=MSK)
+    )  # Saturday, Saturday, Sunday
+    fig = build_figure(candles, ticker="SBER", timeframe="1h", weekend_style="black")
+
+    weekend = trace(fig, "weekend bar")
+    assert weekend.type == "candlestick"
+    assert len(weekend.x) == 3
+    assert weekend.increasing.fillcolor == "#111111"
+    assert weekend.showlegend is False
+    # No open squares left: the old marker layer is gone.
+    weekend_traces = [candidate for candidate in fig.data if candidate.name == "weekend bar"]
+    assert all(candidate.type == "candlestick" for candidate in weekend_traces)
+
+
+def test_weekend_style_black_skips_weekdays():
+    candles = make_candles([1.0, 2.0])  # Monday, Monday
+    fig = build_figure(candles, ticker="SBER", timeframe="1h", weekend_style="black")
+
+    assert trace(fig, "weekend bar") is None
+
+
+def test_unknown_weekend_style_is_rejected():
+    with pytest.raises(ValueError, match="weekend_style must be one of"):
+        build_figure(make_candles([1.0]), ticker="SBER", timeframe="1h", weekend_style="grey")
+
+
+# ── price grid ─────────────────────────────────────────────────────────────
+
+
+def test_price_levels_auto_step_keeps_the_grid_readable():
+    """46 rubles of span: step 5 keeps 9 lines, step 10 only 5 — the finer wins."""
+    levels = price_levels(47.0, 93.0)
+    assert levels == [50.0, 55.0, 60.0, 65.0, 70.0, 75.0, 80.0, 85.0, 90.0]
+
+
+def test_price_levels_auto_step_coarsens_on_a_wide_range():
+    """A 3000-ruble span must not produce 3000 unit lines."""
+    levels = price_levels(2000.0, 5000.0)
+    assert len(levels) <= 15
+    assert levels[0] == 2000.0
+    assert all(float(level).is_integer() for level in levels)
+
+
+def test_price_levels_explicit_step_gives_whole_rubles():
+    levels = price_levels(50.0, 53.0, step=1.0)
+    assert levels == [50.0, 51.0, 52.0, 53.0]
+
+
+def test_price_levels_are_bounded_by_the_range():
+    levels = price_levels(10.5, 20.5, step=5.0)
+    assert levels == [15.0, 20.0]
+
+
+def test_price_levels_empty_for_flat_or_inverted_range():
+    assert price_levels(10.0, 10.0) == []
+    assert price_levels(11.0, 10.0) == []
+
+
+def test_price_levels_reject_bad_arguments():
+    with pytest.raises(ValueError):
+        price_levels(10.0, 20.0, step=0)
+    with pytest.raises(ValueError):
+        price_levels(10.0, 20.0, max_lines=0)
+
+
+def test_price_grid_is_drawn_as_full_width_shapes():
+    candles = make_candles([50.0, 60.0])
+    fig = build_figure(
+        candles, ticker="SBER", timeframe="1h", price_grid=True, price_grid_step=5.0
+    )
+
+    shapes = fig.layout.shapes
+    assert shapes
+    assert all(shape.xref == "paper" for shape in shapes)
+    assert all(shape.layer == "below" for shape in shapes)
+    ys = sorted(shape.y0 for shape in shapes)
+    assert ys[0] >= 49.0 and ys[-1] <= 61.0
+
+
+def test_price_grid_is_off_by_default():
+    fig = build_figure(make_candles([50.0, 60.0]), ticker="SBER", timeframe="1h")
+    assert not fig.layout.shapes
 
 
 # ── dividend ex-bars ───────────────────────────────────────────────────────

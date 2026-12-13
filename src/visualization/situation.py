@@ -1,0 +1,387 @@
+"""Current-situation snapshot: body extrema and the levels they draw (ADR-042).
+
+A different rule from `swings.py`: no zig-zag thinning and no indicator at all.
+An extremum here is a bar whose *body* stands above (below) the bodies of
+`window` bars on the left and `window` bars on the right, and the move to the
+deepest body on each side reaches a threshold in percent.
+
+Every extremum draws a horizontal line to the right. The line ends at the first
+*decisive* crossing: the bar closes beyond the line by more than `break_pct`
+percent of the line price, and the bar direction agrees with the crossing
+(bullish up, bearish down). A wick that pokes through the level does not count.
+The extremum bar itself is the root of the line, never a crossing.
+
+The module is pure: no database, no network, no clock.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime
+
+from src.market_data.models import Candle
+from src.visualization.swings import HIGH, LOW, body_high, body_low
+
+UP = "up"
+DOWN = "down"
+
+
+MAJOR = "major"
+MINOR = "minor"
+
+
+@dataclass(frozen=True)
+class BodyExtremum:
+    """One confirmed turning point of the body series.
+
+    `index` is the first bar of the flat top or bottom: a run of equal body
+    values is one extremum, not a missed one (ADR-042).
+    """
+
+    index: int
+    time: datetime
+    price: float
+    kind: str
+    scale: str = MAJOR
+
+    @property
+    def is_high(self) -> bool:
+        return self.kind == HIGH
+
+
+@dataclass(frozen=True)
+class Level:
+    """A horizontal line drawn from an extremum up to its decisive crossing."""
+
+    extremum: BodyExtremum
+    break_index: int | None = None
+    break_time: datetime | None = None
+    break_price: float | None = None
+    break_direction: str | None = None
+
+    @property
+    def alive(self) -> bool:
+        """True while no bar has crossed the level decisively."""
+        return self.break_index is None
+
+    @property
+    def price(self) -> float:
+        return self.extremum.price
+
+    @property
+    def is_high(self) -> bool:
+        return self.extremum.is_high
+
+    @property
+    def members(self) -> tuple[BodyExtremum, ...]:
+        """The extrema this line rests on — one until levels are merged."""
+        return (self.extremum,)
+
+
+@dataclass(frozen=True)
+class MergedLevel:
+    """Several extrema of one kind merged into a single line (ADR-042).
+
+    Two body highs 0.1% apart are the same resistance seen twice: separate lines
+    at 2049 and 2051 read as a channel that does not exist. The line sits at the
+    average of its points and its crossing is measured against that average,
+    scanning only after the *last* point — a return to the level between the
+    points is not a break.
+    """
+
+    price: float
+    members: tuple[BodyExtremum, ...]
+    break_index: int | None = None
+    break_time: datetime | None = None
+    break_price: float | None = None
+    break_direction: str | None = None
+
+    @property
+    def alive(self) -> bool:
+        """True while no bar has crossed the merged line decisively."""
+        return self.break_index is None
+
+    @property
+    def is_high(self) -> bool:
+        return self.members[0].is_high
+
+    @property
+    def kind(self) -> str:
+        return self.members[0].kind
+
+    @property
+    def start_index(self) -> int:
+        """Index of the first point: the left end of the line."""
+        return self.members[0].index
+
+    @property
+    def start_time(self) -> datetime:
+        return self.members[0].time
+
+    @property
+    def last_index(self) -> int:
+        return self.members[-1].index
+
+
+def _runs(values: Sequence[float]) -> list[tuple[int, int]]:
+    """Inclusive index ranges of equal neighbouring values."""
+    runs: list[tuple[int, int]] = []
+    start = 0
+    for index in range(1, len(values)):
+        if values[index] != values[start]:
+            runs.append((start, index - 1))
+            start = index
+    if values:
+        runs.append((start, len(values) - 1))
+    return runs
+
+
+def find_body_extrema(
+    candles: Sequence[Candle],
+    *,
+    window: int = 15,
+    min_move_pct: float = 1.5,
+    scale: str = MAJOR,
+) -> list[BodyExtremum]:
+    """Body extrema that clear the move threshold on both sides.
+
+    A *run* of equal body values counts as one extremum: a double top whose two
+    bodies close at the same price is the most common real reversal, and a
+    strict `>` comparison used to discard both bars. The run is compared with
+    the `window` bars outside it, and its price is the shared body level.
+
+    `window` bars are required on each side, so the first and the last `window`
+    bars of the series can never be confirmed extrema. A run that is both a
+    body high and a body low (an outside bar) is skipped: the turn has no
+    direction.
+    """
+    if window < 1:
+        raise ValueError(f"window must be >= 1, got {window}")
+    if min_move_pct < 0:
+        raise ValueError(f"min_move_pct must be >= 0, got {min_move_pct}")
+    if scale not in (MAJOR, MINOR):
+        raise ValueError(f"scale must be '{MAJOR}' or '{MINOR}', got {scale!r}")
+
+    highs = [body_high(candle) for candle in candles]
+    lows = [body_low(candle) for candle in candles]
+    found: list[BodyExtremum] = []
+    outside: list[tuple[int, float]] = []
+
+    for is_high, values, depth in (
+        (True, highs, lows),
+        (False, lows, highs),
+    ):
+        for start, end in _runs(values):
+            if start - window < 0 or end + 1 + window > len(values):
+                continue
+            value = values[start]
+            left = slice(start - window, start)
+            right = slice(end + 1, end + 1 + window)
+            neighbours = values[left] + values[right]
+            clear = (
+                all(value > other for other in neighbours)
+                if is_high
+                else all(value < other for other in neighbours)
+            )
+            if not clear:
+                continue
+            # Depth on each side: the furthest opposing body, so a high is
+            # measured down to the lowest body and a low up to the highest one.
+            if is_high:
+                depth_left = min(depth[left])
+                depth_right = min(depth[right])
+                move_left = (value - depth_left) / value * 100.0
+                move_right = (value - depth_right) / value * 100.0
+            else:
+                depth_left = max(depth[left])
+                depth_right = max(depth[right])
+                move_left = (depth_left - value) / value * 100.0
+                move_right = (depth_right - value) / value * 100.0
+            if min(move_left, move_right) < min_move_pct:
+                continue
+            found.append(
+                BodyExtremum(
+                    index=start,
+                    time=candles[start].open_time,
+                    price=value,
+                    kind=HIGH if is_high else LOW,
+                    scale=scale,
+                )
+            )
+
+    # A run that is a body high and a body low at once is an outside bar: the
+    # body spans both windows, so the turn has no direction. Drop such pairs.
+    high_runs = {(item.index, item.price) for item in found if item.is_high}
+    low_runs = {(item.index, item.price) for item in found if not item.is_high}
+    for high in sorted(high_runs):
+        for low in sorted(low_runs):
+            if high[0] == low[0]:
+                outside.append(high)
+                outside.append(low)
+    return sorted(
+        (item for item in found if (item.index, item.price) not in outside),
+        key=lambda item: item.index,
+    )
+
+
+def _find_break(
+    candles: Sequence[Candle],
+    *,
+    start_index: int,
+    price: float,
+    is_high: bool,
+    break_pct: float,
+) -> tuple[int, datetime, float, str] | None:
+    """First decisive crossing of `price` strictly after `start_index`."""
+    threshold = price * break_pct / 100.0
+    for index in range(start_index + 1, len(candles)):
+        candle = candles[index]
+        bullish = candle.close > candle.open
+        bearish = candle.close < candle.open
+        if is_high:
+            crossed = bullish and candle.close - price > threshold
+            direction = UP
+        else:
+            crossed = bearish and price - candle.close > threshold
+            direction = DOWN
+        if crossed:
+            return index, candle.open_time, candle.close, direction
+    return None
+
+
+def build_levels(
+    candles: Sequence[Candle],
+    extrema: Sequence[BodyExtremum],
+    *,
+    break_pct: float = 0.1,
+) -> list[Level]:
+    """Extend every extremum to the right until a decisive crossing.
+
+    A resistance (from a body high) is crossed upwards by a bullish bar that
+    closes more than `break_pct` percent above the level; a support (from a body
+    low) is crossed downwards by a bearish bar that closes more than `break_pct`
+    percent below it. Bars before the extremum are never scanned,
+    so the root of the line cannot break itself.
+    """
+    if break_pct < 0:
+        raise ValueError(f"break_pct must be >= 0, got {break_pct}")
+
+    levels: list[Level] = []
+    for extremum in extrema:
+        found = _find_break(
+            candles,
+            start_index=extremum.index,
+            price=extremum.price,
+            is_high=extremum.is_high,
+            break_pct=break_pct,
+        )
+        if found is None:
+            levels.append(Level(extremum=extremum))
+            continue
+        index, time, close, direction = found
+        levels.append(
+            Level(
+                extremum=extremum,
+                break_index=index,
+                break_time=time,
+                break_price=close,
+                break_direction=direction,
+            )
+        )
+    return levels
+
+
+def group_levels(
+    levels: Sequence[Level],
+    *,
+    tolerance_pct: float = 0.4,
+) -> list[list[Level]]:
+    """Group same-kind levels whose prices sit inside one `tolerance_pct` band.
+
+    The band is measured as `(max - min) / mean * 100` over the group, so a long
+    chain of near prices cannot drift wider than the tolerance. Highs and lows
+    are never grouped together: a resistance and a support a tick apart are two
+    different lines.
+    """
+    if tolerance_pct < 0:
+        raise ValueError(f"tolerance_pct must be >= 0, got {tolerance_pct}")
+
+    groups: list[list[Level]] = []
+    for kind in (HIGH, LOW):
+        items = sorted(
+            (level for level in levels if level.extremum.kind == kind),
+            key=lambda level: level.price,
+        )
+        current: list[Level] = []
+        for item in items:
+            if current:
+                prices = [level.price for level in current] + [item.price]
+                mean = sum(prices) / len(prices)
+                span = (max(prices) - min(prices)) / mean * 100.0 if mean else 0.0
+                if span > tolerance_pct:
+                    groups.append(current)
+                    current = []
+            current.append(item)
+        if current:
+            groups.append(current)
+    return groups
+
+
+def merge_levels(
+    candles: Sequence[Candle],
+    levels: Sequence[Level],
+    *,
+    tolerance_pct: float = 0.4,
+    break_pct: float = 0.1,
+) -> list[MergedLevel]:
+    """Collapse near levels into one line at their average price.
+
+    A single-member group reproduces its `Level` exactly: same price, same
+    crossing. The result is sorted by the left end of the line.
+    """
+    merged: list[MergedLevel] = []
+    for group in group_levels(levels, tolerance_pct=tolerance_pct):
+        members = tuple(sorted((level.extremum for level in group), key=lambda item: item.index))
+        price = sum(item.price for item in members) / len(members)
+        found = _find_break(
+            candles,
+            start_index=members[-1].index,
+            price=price,
+            is_high=members[0].is_high,
+            break_pct=break_pct,
+        )
+        if found is None:
+            merged.append(MergedLevel(price=price, members=members))
+            continue
+        index, time, close, direction = found
+        merged.append(
+            MergedLevel(
+                price=price,
+                members=members,
+                break_index=index,
+                break_time=time,
+                break_price=close,
+                break_direction=direction,
+            )
+        )
+    return sorted(merged, key=lambda level: level.start_index)
+
+
+def summarize(levels: Sequence[Level | MergedLevel]) -> dict[str, int]:
+    """Counts for the page header.
+
+    `levels` counts lines, `points` counts the extrema behind them: after a
+    merge the two differ, and both numbers are worth showing.
+    """
+    alive = sum(1 for level in levels if level.alive)
+    highs = sum(1 for level in levels if level.is_high)
+    points = sum(len(level.members) for level in levels)
+    return {
+        "levels": len(levels),
+        "points": points,
+        "alive": alive,
+        "broken": len(levels) - alive,
+        "highs": highs,
+        "lows": len(levels) - highs,
+    }

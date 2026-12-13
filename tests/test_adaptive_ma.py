@@ -2,7 +2,7 @@
 
 import pytest
 
-from src.visualization.adaptive_ma import deadband_ma, sma
+from src.visualization.adaptive_ma import deadband_ma, ema, sma
 
 # ── baseline SMA ───────────────────────────────────────────────────────────
 
@@ -19,6 +19,55 @@ def test_sma_rejects_non_positive_period():
 def test_sma_propagates_missing_values():
     """A `None` inside the window makes the average missing, not zero."""
     assert sma([1.0, None, 3.0], 2) == [None, None, None]
+
+
+# ── EMA ────────────────────────────────────────────────────────────────────
+
+
+def test_ema_is_seeded_with_the_first_sma_window():
+    assert ema([1.0, 2.0, 3.0, 4.0], 3) == [
+        None,
+        None,
+        pytest.approx(2.0),
+        pytest.approx(3.0),
+    ]
+
+
+def test_ema_applies_the_standard_smoothing_factor():
+    """alpha = 2 / (period + 1); after the seed each bar moves 50% at period 3."""
+    closes = [10.0, 10.0, 10.0, 20.0, 20.0]
+
+    line = ema(closes, 3)
+
+    assert line[2] == pytest.approx(10.0)
+    assert line[3] == pytest.approx(15.0)
+    assert line[4] == pytest.approx(17.5)
+
+
+def test_ema_stays_flat_on_a_flat_series():
+    line = ema([100.0] * 10, 5)
+
+    assert line[:4] == [None] * 4
+    assert all(value == pytest.approx(100.0) for value in line[4:])
+
+
+def test_ema_shorter_than_the_period_is_all_none():
+    assert ema([1.0, 2.0], 5) == [None, None]
+
+
+def test_ema_rejects_non_positive_period():
+    with pytest.raises(ValueError, match="period must be positive"):
+        ema([1.0, 2.0], 0)
+
+
+def test_ema_is_causal():
+    """Appending a bar must not change any earlier value."""
+    closes = [float(value) for value in range(1, 40)]
+
+    full = ema(closes, 5)
+    truncated = ema(closes[:-1], 5)
+
+    assert full[:-1] == truncated
 
 
 # ── deadband: damping ──────────────────────────────────────────────────────

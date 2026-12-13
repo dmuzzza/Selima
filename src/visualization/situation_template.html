@@ -1,0 +1,1464 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Снимок ситуации · экстремумы и уровни</title>
+<style>
+  :root {
+    --bg: #0d1017;
+    --panel: #151a23;
+    --panel-2: #1b2130;
+    --line: #252c3a;
+    --text: #e6e9ef;
+    --muted: #8b95a7;
+    --res: #f0656b;
+    --sup: #3fb27f;
+    --accent: #6aa9ff;
+    --broken: #6b7280;
+    --up: #2f9e6b;
+    --down: #d94b53;
+    --radius: 10px;
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.25);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 13px/1.45 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+  }
+  button, input { font: inherit; color: inherit; }
+
+  /* ---------- header ---------- */
+  .bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 16px;
+    padding: 12px 18px;
+    border-bottom: 1px solid var(--line);
+    background: linear-gradient(180deg, #131822, #10141c);
+    position: sticky;
+    top: 0;
+    z-index: 5;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; min-width: 210px; }
+  .brand .dot {
+    width: 9px; height: 9px; border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 4px rgba(106,169,255,.15);
+    flex: none;
+  }
+  .brand h1 { font-size: 14px; margin: 0; font-weight: 600; letter-spacing: .2px; }
+  .brand p { margin: 1px 0 0; font-size: 11px; color: var(--muted); }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-left: auto; }
+
+  .seg {
+    display: inline-flex;
+    padding: 3px;
+    gap: 2px;
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+  }
+  .seg button {
+    border: 0; background: transparent; color: var(--muted);
+    padding: 5px 11px; border-radius: 6px; cursor: pointer;
+    transition: background .15s, color .15s;
+    font-weight: 500;
+  }
+  .seg button:hover { color: var(--text); background: rgba(255,255,255,.04); }
+  .seg button[aria-pressed="true"] {
+    background: var(--accent); color: #08111f; font-weight: 650;
+  }
+  .seg button:focus-visible, .ghost:focus-visible, .check input:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px;
+  }
+  .check { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); cursor: pointer; user-select: none; }
+  .check[hidden], .side-tabs button[hidden], .legend span[hidden] { display: none !important; }
+  .check input { accent-color: var(--accent); width: 15px; height: 15px; cursor: pointer; }
+  .check:hover { color: var(--text); }
+  .ghost {
+    background: transparent; border: 1px solid var(--line); color: var(--muted);
+    padding: 6px 12px; border-radius: 8px; cursor: pointer; transition: .15s;
+  }
+  .ghost:hover { color: var(--text); border-color: #38405240; background: rgba(255,255,255,.03); }
+
+  /* ---------- stats ---------- */
+  .stats {
+    display: flex; flex-wrap: wrap; gap: 8px;
+    padding: 10px 18px 0;
+  }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; border-radius: 999px;
+    background: var(--panel); border: 1px solid var(--line);
+    color: var(--muted); font-size: 12px; white-space: nowrap;
+  }
+  .pill b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .pill.res b { color: var(--res); }
+  .pill.sup b { color: var(--sup); }
+
+  /* ---------- layout ---------- */
+  .layout {
+    flex: 1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 320px;
+    gap: 12px;
+    padding: 12px 18px 16px;
+    min-height: 0;
+  }
+  .chart-wrap {
+    position: relative;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    min-height: 460px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  #chart { flex: 1; width: 100%; min-height: 380px; display: block; cursor: crosshair; }
+  #chart.panning { cursor: grabbing; }
+  .empty {
+    position: absolute; inset: 0; display: grid; place-items: center;
+    color: var(--muted); font-size: 13px; background: rgba(13,16,23,.6);
+  }
+  /* `display: grid` above would beat the user-agent `[hidden] { display: none }`. */
+  .empty[hidden], .tip[hidden] { display: none; }
+  .tip {
+    position: absolute; pointer-events: none; z-index: 3;
+    background: rgba(10,13,19,.96); border: 1px solid var(--line);
+    border-radius: 8px; padding: 8px 10px; min-width: 168px;
+    box-shadow: var(--shadow); font-variant-numeric: tabular-nums;
+    font-size: 12px; line-height: 1.5;
+  }
+  .tip .t { color: var(--muted); margin-bottom: 3px; }
+  .tip .row { display: flex; justify-content: space-between; gap: 14px; }
+  .tip .row span:first-child { color: var(--muted); }
+  .tip .row.pat span:last-child { color: #ffffff; text-align: right; }
+
+  .legend {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 14px;
+    padding: 8px 12px; border-top: 1px solid var(--line);
+    color: var(--muted); font-size: 11.5px; background: #121721;
+  }
+  .legend .sw { width: 14px; height: 3px; border-radius: 2px; display: inline-block; margin-right: 6px; vertical-align: middle; }
+  .legend .sw.high { background: var(--res); }
+  .legend .sw.low { background: var(--sup); }
+  .legend .sw.broken { background: repeating-linear-gradient(90deg, var(--broken) 0 4px, transparent 4px 7px); }
+  .legend .sw.ema100 { background: #2f80ed; height: 3px; }
+  .legend .sw.ema200 { background: #ff3b30; height: 4px; }
+  .legend .sw.zone {
+    height: 8px; border-radius: 2px;
+    background: rgba(106,169,255,.18); border: 1px dashed rgba(106,169,255,.55);
+  }
+  .legend .tri {
+    width: 0; height: 0; display: inline-block; margin-right: 6px; vertical-align: middle;
+    border-left: 5px solid transparent; border-right: 5px solid transparent;
+    border-top: 8px solid #ffc857;
+  }
+  .legend .dot-minor {
+    width: 6px; height: 6px; border-radius: 50%; display: inline-block;
+    margin-right: 6px; vertical-align: middle;
+    background: #ffffff;
+  }
+  .legend .pat {
+    width: 9px; height: 13px; display: inline-block; margin-right: 6px;
+    vertical-align: middle; border: 1.4px solid #ffffff; border-radius: 2px;
+  }
+  .legend .sq {
+    width: 9px; height: 9px; display: inline-block; margin-right: 5px;
+    vertical-align: middle; border-radius: 2px;
+  }
+  .legend .sq.bull { background: #2fbf71; }
+  .legend .sq.bear { background: #e5484d; }
+  .legend .sq.neutral { background: #ffc857; }
+  .legend .sq.trade {
+    width: 7px; height: 7px; background: #ffffff; border-radius: 1px;
+    box-shadow: 0 0 0 1px rgba(255,255,255,.45);
+  }
+  .legend .hint { margin-left: auto; }
+
+  /* ---------- sidebar ---------- */
+  .side {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    display: flex; flex-direction: column; min-height: 0; overflow: hidden;
+  }
+  .side-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 11px 14px; border-bottom: 1px solid var(--line);
+  }
+  .side-head h2 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: .7px; color: var(--muted); }
+  .levels { list-style: none; margin: 0; padding: 6px; overflow-y: auto; flex: 1; }
+  .levels li {
+    display: grid; grid-template-columns: 10px 1fr auto;
+    align-items: center; gap: 9px;
+    padding: 8px 9px; border-radius: 8px; cursor: pointer;
+    border: 1px solid transparent;
+    transition: background .12s, border-color .12s;
+  }
+  .levels li:hover { background: rgba(255,255,255,.035); border-color: var(--line); }
+  .levels li:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .levels .mark { width: 8px; height: 8px; border-radius: 50%; }
+  .levels .mark.high { background: var(--res); }
+  .levels .mark.low { background: var(--sup); }
+  .levels .mark.broken { background: transparent; border: 1.5px solid var(--broken); }
+  .levels .main { min-width: 0; }
+  .levels .price { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .levels .mult {
+    font-style: normal; font-size: 10.5px; font-weight: 600;
+    color: var(--accent); margin-left: 6px;
+    border: 1px solid rgba(106,169,255,.35); background: rgba(106,169,255,.10);
+    border-radius: 999px; padding: 1px 6px;
+  }
+  .levels .when { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .levels .tag { font-size: 10.5px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+  .levels .tag.alive { color: var(--accent); border-color: rgba(106,169,255,.35); background: rgba(106,169,255,.08); }
+  .levels .empty-list { color: var(--muted); padding: 18px 12px; text-align: center; cursor: default; }
+  .side-tabs { display: flex; gap: 4px; }
+  .side-tabs button {
+    font: inherit; font-size: 11.5px; font-weight: 600;
+    color: var(--muted); background: transparent; cursor: pointer;
+    border: 1px solid transparent; border-radius: 7px; padding: 4px 9px;
+  }
+  .side-tabs button[aria-selected="true"] {
+    color: var(--text); background: rgba(255,255,255,.06); border-color: var(--line);
+  }
+  .levels .zone-bar {
+    width: 34px; height: 4px; border-radius: 2px;
+    background: linear-gradient(90deg, var(--sup), var(--res));
+  }
+  /* Test TP/SL list: a coloured dot per direction, the result as a tag. */
+  .levels .mark.bull { background: #2fbf71; }
+  .levels .mark.bear { background: #e5484d; }
+  .levels .tag.win { color: #2fbf71; border-color: rgba(47,191,113,.4); background: rgba(47,191,113,.1); }
+  .levels .tag.loss { color: #e5484d; border-color: rgba(229,72,77,.4); background: rgba(229,72,77,.1); }
+  .levels .tag.open { color: #ffc857; border-color: rgba(255,200,87,.4); background: rgba(255,200,87,.1); }
+  .levels .winrate {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 10px; padding: 8px 9px; margin-bottom: 4px;
+    border-bottom: 1px solid var(--line); color: var(--muted); font-size: 11.5px;
+    cursor: default;
+  }
+  .levels .winrate b { color: var(--text); font-size: 13px; }
+
+  @media (max-width: 980px) {
+    .layout { grid-template-columns: minmax(0, 1fr); }
+    .side { max-height: 300px; }
+    .chart-wrap { min-height: 380px; }
+  }
+</style>
+</head>
+<body>
+<header class="bar">
+  <div class="brand">
+    <span class="dot"></span>
+    <div>
+      <h1>Снимок ситуации</h1>
+      <p id="subtitle">—</p>
+    </div>
+  </div>
+  <div class="controls">
+    <div class="seg" id="tickers" role="group" aria-label="Тикер"></div>
+    <div class="seg" id="timeframes" role="group" aria-label="Таймфрейм"></div>
+    <label class="check"><input type="checkbox" id="minor-on"> мелкие</label>
+    <!-- zones are switched off (ADR-046)
+    <label class="check" id="zones-toggle"><input type="checkbox" id="zones-on" checked> зоны</label>
+    -->
+    <label class="check" id="doji-toggle"><input type="checkbox" id="doji-on"> дожи</label>
+    <label class="check" id="patterns-toggle"><input type="checkbox" id="patterns-on" checked> паттерны</label>
+    <label class="check" id="pattern-filter-toggle"><input type="checkbox" id="pattern-filter-on" checked> только паттерны</label>
+    <label class="check" id="trades-toggle"><input type="checkbox" id="trades-on" checked> TP/SL</label>
+    <label class="check"><input type="checkbox" id="ema100-on" checked> EMA 100</label>
+    <label class="check"><input type="checkbox" id="ema200-on" checked> EMA 200</label>
+    <label class="check"><input type="checkbox" id="alive-only"> только живые</label>
+    <button class="ghost" id="all" title="A">Вся история</button>
+    <button class="ghost" id="reset" title="R">Сброс вида</button>
+  </div>
+</header>
+
+<div class="stats" id="stats"></div>
+
+<div class="layout">
+  <section class="chart-wrap">
+    <canvas id="chart"></canvas>
+    <div class="tip" id="tip" hidden></div>
+    <div class="empty" id="empty" hidden>Нет свечей для этого среза</div>
+    <div class="legend">
+      <span><i class="sw high"></i>сопротивление</span>
+      <span><i class="sw low"></i>поддержка</span>
+      <span><i class="sw broken"></i>пробит</span>
+      <span><i class="dot-minor"></i>мелкий экстремум</span>
+      <!-- zones are switched off (ADR-046)
+      <span id="legend-zone"><i class="sw zone"></i>зона консолидации</span>
+      -->
+      <span id="legend-doji"><i class="tri"></i>дож в экстремуме</span>
+      <span id="legend-pattern"><i class="pat"></i>свечной паттерн</span>
+      <span id="legend-filter" hidden>
+        <i class="sq bull"></i>паттерн вверх
+        <i class="sq bear" style="margin-left:10px"></i>паттерн вниз
+        <i class="sq neutral" style="margin-left:10px"></i>без направления
+      </span>
+      <span><i class="sw ema100"></i>EMA 100</span>
+      <span><i class="sw ema200"></i>EMA 200</span>
+      <span id="legend-trades" hidden><i class="sq trade"></i>вход → выход (TP/SL)</span>
+      <span class="hint" id="params"></span>
+    </div>
+  </section>
+  <aside class="side">
+    <div class="side-head">
+      <div class="side-tabs" role="tablist">
+        <button id="tab-levels" role="tab" aria-selected="true">Уровни</button>
+        <!-- zones are switched off (ADR-046)
+        <button id="tab-zones" role="tab" aria-selected="false">Зоны</button>
+        -->
+        <button id="tab-signals" role="tab" aria-selected="false">Сигналы</button>
+      </div>
+      <span class="pill" id="side-count">0</span>
+    </div>
+    <ol class="levels" id="levels"></ol>
+  </aside>
+</div>
+
+<script>const DATA = /*__DATA__*/;</script>
+<script>
+(() => {
+  "use strict";
+
+  const canvas = document.getElementById("chart");
+  const ctx = canvas.getContext("2d");
+  const tip = document.getElementById("tip");
+  const empty = document.getElementById("empty");
+  const tickersBox = document.getElementById("tickers");
+  const tfBox = document.getElementById("timeframes");
+  const aliveOnly = document.getElementById("alive-only");
+  const minorOn = document.getElementById("minor-on");
+  /* Zones are switched off (ADR-046): no toggle, no tab, no legend entry.
+  const zonesOn = document.getElementById("zones-on");
+  */
+  const tabLevels = document.getElementById("tab-levels");
+  /* Zones are switched off (ADR-046).
+  const tabZones = document.getElementById("tab-zones");
+  const ZONES_ON = !DATA.meta || DATA.meta.zones !== false;
+  */
+  const DOJI_ON = !DATA.meta || DATA.meta.doji !== false;
+  const PATTERNS_ON = !DATA.meta || DATA.meta.patterns !== false;
+  const TRADES_ON = !DATA.meta || DATA.meta.trades !== false;
+  const dojiOn = document.getElementById("doji-on");
+  const tradesOn = document.getElementById("trades-on");
+  const tabSignals = document.getElementById("tab-signals");
+  const legendTrades = document.getElementById("legend-trades");
+  if (!TRADES_ON) {
+    const toggle = document.getElementById("trades-toggle");
+    if (toggle) toggle.hidden = true;
+    if (legendTrades) legendTrades.hidden = true;
+    if (tabSignals) tabSignals.hidden = true;
+  }
+  /* Zones are switched off (ADR-046).
+  if (!ZONES_ON) {
+    const toggle = document.getElementById("zones-toggle");
+    const legend = document.getElementById("legend-zone");
+    if (toggle) toggle.hidden = true;
+    if (legend) legend.hidden = true;
+    tabZones.hidden = true;
+  }
+  */
+  if (!DOJI_ON) {
+    const toggle = document.getElementById("doji-toggle");
+    const legend = document.getElementById("legend-doji");
+    if (toggle) toggle.hidden = true;
+    if (legend) legend.hidden = true;
+  }
+  const patternsOn = document.getElementById("patterns-on");
+  const patternFilterOn = document.getElementById("pattern-filter-on");
+  const legendPattern = document.getElementById("legend-pattern");
+  const legendFilter = document.getElementById("legend-filter");
+  if (!PATTERNS_ON) {
+    const toggle = document.getElementById("patterns-toggle");
+    const filterToggle = document.getElementById("pattern-filter-toggle");
+    const legend = document.getElementById("legend-pattern");
+    if (toggle) toggle.hidden = true;
+    if (filterToggle) filterToggle.hidden = true;
+    if (legend) legend.hidden = true;
+  }
+  const ema100On = document.getElementById("ema100-on");
+  const ema200On = document.getElementById("ema200-on");
+  const levelsBox = document.getElementById("levels");
+  const statsBox = document.getElementById("stats");
+  const subtitle = document.getElementById("subtitle");
+  const sideCount = document.getElementById("side-count");
+  const paramsBox = document.getElementById("params");
+
+  const PAD = { l: 10, r: 82, t: 14, b: 26 };
+  const COLORS = {
+    res: "#f0656b",
+    sup: "#3fb27f",
+    broken: "#6b7280",
+    up: "#24a0b1",
+    down: "#ff6464",
+    grid: "rgba(255,255,255,.055)",
+    axis: "#8b95a7",
+    cross: "rgba(255,255,255,.28)",
+    minor: "#ffffff",
+    ema100: "#2f80ed",
+    ema200: "#ff3b30",
+    /* Zones are switched off (ADR-046).
+    zone: "rgba(106,169,255,.55)",
+    zoneFill: "rgba(106,169,255,.075)",
+    zoneBroken: "rgba(139,149,167,.45)",
+    zoneFillBroken: "rgba(139,149,167,.05)",
+    */
+    doji: "#ffc857",
+    pattern: "#ffffff",
+    patternBull: "#2fbf71",
+    patternBear: "#e5484d",
+    patternNeutral: "#ffc857",
+    muted: "#5b6270",
+  };
+
+  const fmtTime = new Intl.DateTimeFormat("ru-RU", {
+    timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit",
+    year: "2-digit", hour: "2-digit", minute: "2-digit",
+  });
+  const fmtDay = new Intl.DateTimeFormat("ru-RU", {
+    timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", year: "2-digit",
+  });
+  const fmtHour = new Intl.DateTimeFormat("ru-RU", {
+    timeZone: "Europe/Moscow", hour: "2-digit", minute: "2-digit",
+  });
+  const price = (v) => v.toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  const state = {
+    ticker: DATA.order.tickers[0],
+    tf: DATA.order.timeframes[0],
+    aliveOnly: false,
+    minorOn: false,
+    /* Zones are switched off (ADR-046). */
+    // zonesOn: ZONES_ON,
+    dojiOn: false,
+    patternsOn: PATTERNS_ON,
+    patternFilter: true,
+    tradesOn: TRADES_ON,
+    side: "levels",
+    ema100: true,
+    ema200: true,
+    view: null,
+    hover: null,
+    drag: null,
+  };
+
+  const tickers = DATA.order.tickers;
+  const timeframes = DATA.order.timeframes;
+
+  /* Russian labels for the pattern keys the detector emits (ADR-045). */
+  const PATTERN_NAMES = {
+    hammer: "молот",
+    hanging_man: "повешенный",
+    inverted_hammer: "перевёрнутый молот",
+    shooting_star: "падающая звезда",
+    dragonfly_doji: "доджи-стрекоза",
+    gravestone_doji: "доджи-надгробие",
+    bullish_marubozu: "бычий марубозу",
+    bearish_marubozu: "медвежий марубозу",
+    marubozu: "марубозу",
+    bullish_engulfing: "бычье поглощение",
+    bearish_engulfing: "медвежье поглощение",
+    piercing_line: "просвет в облаках",
+    dark_cloud_cover: "завеса из тёмных облаков",
+    morning_star: "утренняя звезда",
+    evening_star: "вечерняя звезда",
+    bullish_abandoned_baby: "бычье брошенное дитя",
+    bearish_abandoned_baby: "медвежье брошенное дитя",
+    three_white_soldiers: "три белых солдата",
+    three_black_crows: "три чёрных ворона",
+    three_inside_up: "три внутренних вверх",
+    three_inside_down: "три внутренних вниз",
+    bullish_three_line_strike: "бычий удар трёх линий",
+    bearish_three_line_strike: "медвежий удар трёх линий",
+    rising_three_methods: "рост тремя методами",
+    falling_three_methods: "падение тремя методами",
+  };
+
+  /* index -> {dir, names}: `dir` is the bar's colour in the filter mode.
+     A bar shared by a bullish and a bearish formation has no single bias and
+     is painted neutral instead of picking one at random. */
+  function patternIndex(s) {
+    const map = new Map();
+    if (!PATTERNS_ON || !s.patterns) return map;
+    for (const item of s.patterns) {
+      for (const index of item.i) {
+        let entry = map.get(index);
+        if (!entry) {
+          entry = { names: [], bull: false, bear: false };
+          map.set(index, entry);
+        }
+        entry.names.push(PATTERN_NAMES[item.n] || item.n);
+        if (item.d === "bull") entry.bull = true;
+        else if (item.d === "bear") entry.bear = true;
+      }
+    }
+    for (const entry of map.values()) {
+      if (entry.bull && entry.bear) entry.dir = "neutral";
+      else if (entry.bull) entry.dir = "bull";
+      else if (entry.bear) entry.dir = "bear";
+      else entry.dir = "neutral";
+    }
+    return map;
+  }
+
+  const slice = () => {
+    const byTicker = DATA.tickers[state.ticker];
+    return byTicker ? byTicker[state.tf] || null : null;
+  };
+
+  /* ---------- layout math ---------- */
+  function measure() {
+    const rect = canvas.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.max(1, Math.round(rect.width * dpr));
+    canvas.height = Math.max(1, Math.round(rect.height * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const priceH = Math.max(60, (rect.height - PAD.t - PAD.b) * 0.78);
+    return {
+      w: rect.width,
+      h: rect.height,
+      top: PAD.t,
+      bottom: PAD.t + priceH,
+      volTop: PAD.t + priceH + 16,
+      volBottom: rect.height - PAD.b,
+    };
+  }
+
+  const plotWidth = (L) => Math.max(10, L.w - PAD.l - PAD.r);
+  const barWidth = (L, a, b) => plotWidth(L) / Math.max(1, b - a + 1);
+  const xOf = (i, L, a, b) => PAD.l + (i - a + 0.5) * barWidth(L, a, b);
+  const yOf = (p, L, lo, hi) => L.bottom - ((p - lo) / (hi - lo || 1)) * (L.bottom - L.top);
+
+  /* The whole history is in the payload; the first screen shows the last
+     `visible` bars, the rest is reached by wheel zoom and drag. */
+  const VISIBLE = (DATA.meta && DATA.meta.visible) || 300;
+
+  function defaultView(sliceLen) {
+    const span = Math.max(1, Math.min(VISIBLE, sliceLen));
+    return [sliceLen - span, sliceLen - 1];
+  }
+
+  function clampView(sliceLen) {
+    let [a, b] = state.view || defaultView(sliceLen);
+    const minSpan = Math.min(20, sliceLen);
+    if (b - a + 1 < minSpan) {
+      const mid = Math.round((a + b) / 2);
+      a = mid - Math.floor(minSpan / 2);
+      b = a + minSpan - 1;
+    }
+    a = Math.max(0, Math.min(a, sliceLen - 1));
+    b = Math.max(0, Math.min(b, sliceLen - 1));
+    if (b - a + 1 < minSpan) {
+      if (a === 0) b = Math.min(sliceLen - 1, minSpan - 1);
+      else a = Math.max(0, b - minSpan + 1);
+    }
+    state.view = [a, b];
+  }
+
+  function niceStep(span, target) {
+    const raw = span / Math.max(1, target);
+    const mag = Math.pow(10, Math.floor(Math.log10(raw || 1)));
+    const norm = raw / mag;
+    const mult = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10;
+    return mult * mag;
+  }
+
+  /* ---------- EMA overlays ---------- */
+  const EMA_PERIODS = [100, 200];
+  const EMA_STYLE = {
+    100: { color: COLORS.ema100, width: 1.4 },
+    200: { color: COLORS.ema200, width: 2.6 },
+  };
+
+  function emaSeries(s, period) {
+    if (!state["ema" + period]) return null;
+    return (s.ema && s.ema[String(period)]) || null;
+  }
+
+  function drawEma(s, L, a, b, lo, hi, period) {
+    const series = emaSeries(s, period);
+    if (!series || !series.v.length) return;
+    const start = Math.max(a, series.o);
+    const end = Math.min(b, series.o + series.v.length - 1);
+    if (start > end) return;
+    const style = EMA_STYLE[period];
+    ctx.strokeStyle = style.color;
+    ctx.lineWidth = style.width;
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    for (let i = start; i <= end; i++) {
+      const x = xOf(i, L, a, b);
+      const y = yOf(series.v[i - series.o], L, lo, hi);
+      if (i === start) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+
+  /* ---------- drawing ---------- */
+  function draw() {
+    const s = slice();
+    const L = measure();
+    ctx.clearRect(0, 0, L.w, L.h);
+    if (!s || !s.bars.length) {
+      empty.hidden = false;
+      return;
+    }
+    empty.hidden = true;
+    clampView(s.bars.length);
+    const [a, b] = state.view;
+    const bars = s.bars;
+
+    let lo = Infinity, hi = -Infinity, maxVol = 0;
+    for (let i = a; i <= b; i++) {
+      const bar = bars[i];
+      if (bar[3] < lo) lo = bar[3];
+      if (bar[2] > hi) hi = bar[2];
+      if (bar[5] > maxVol) maxVol = bar[5];
+    }
+    /* A visible EMA can sit outside the candle range: widen the scale or the
+       line is clipped at the plot edge. */
+    for (const period of EMA_PERIODS) {
+      const series = emaSeries(s, period);
+      if (!series) continue;
+      for (let i = Math.max(a, series.o); i <= b; i++) {
+        const value = series.v[i - series.o];
+        if (value < lo) lo = value;
+        if (value > hi) hi = value;
+      }
+    }
+    const pad = (hi - lo) * 0.06 || hi * 0.01 || 1;
+    lo -= pad; hi += pad;
+
+    /* grid + price axis */
+    const step = niceStep(hi - lo, 6);
+    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "left";
+    for (let p = Math.ceil(lo / step) * step; p <= hi; p += step) {
+      const y = yOf(p, L, lo, hi);
+      ctx.strokeStyle = COLORS.grid;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(PAD.l, Math.round(y) + 0.5);
+      ctx.lineTo(PAD.l + plotWidth(L), Math.round(y) + 0.5);
+      ctx.stroke();
+      ctx.fillStyle = COLORS.axis;
+      ctx.fillText(price(p), PAD.l + plotWidth(L) + 8, y);
+    }
+
+    /* volume */
+    ctx.fillStyle = "rgba(139,149,167,.28)";
+    const bw = barWidth(L, a, b);
+    const volH = Math.max(4, L.volBottom - L.volTop);
+    for (let i = a; i <= b; i++) {
+      const bar = bars[i];
+      const h = maxVol ? (bar[5] / maxVol) * volH : 0;
+      const x = xOf(i, L, a, b);
+      ctx.fillRect(x - bw * 0.32, L.volBottom - h, Math.max(1, bw * 0.64), h);
+    }
+
+    /* candles */
+    const bodyW = Math.max(1, bw * 0.66);
+    /* Filter mode: every bar turns grey and only pattern bars keep a colour —
+       green for a bullish formation, red for a bearish one, amber when a bar
+       belongs to both directions (or to a directionless doji). */
+    const patIndex = patternIndex(s);
+    const filterOn = state.patternFilter && state.patternsOn && patIndex.size > 0;
+    const DIR_COLOR = {
+      bull: COLORS.patternBull,
+      bear: COLORS.patternBear,
+      neutral: COLORS.patternNeutral,
+    };
+    for (let i = a; i <= b; i++) {
+      const [, o, h, l, c] = bars[i];
+      const x = xOf(i, L, a, b);
+      const bull = c >= o;
+      let color;
+      if (filterOn) {
+        const entry = patIndex.get(i);
+        color = entry ? DIR_COLOR[entry.dir] : COLORS.muted;
+      } else {
+        color = bull ? COLORS.up : COLORS.down;
+      }
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(Math.round(x) + 0.5, yOf(h, L, lo, hi));
+      ctx.lineTo(Math.round(x) + 0.5, yOf(l, L, lo, hi));
+      ctx.stroke();
+      const y1 = yOf(Math.max(o, c), L, lo, hi);
+      const y2 = yOf(Math.min(o, c), L, lo, hi);
+      ctx.fillStyle = color;
+      ctx.fillRect(x - bodyW / 2, y1, bodyW, Math.max(1, y2 - y1));
+    }
+
+    /* EMA overlays sit above candles, below the levels: a level is the point
+       of the page and must stay readable through the averages. */
+    drawEma(s, L, a, b, lo, hi, 100);
+    drawEma(s, L, a, b, lo, hi, 200);
+
+    /* candlestick patterns: a white outline around every bar of a formation.
+       The body keeps its bullish/bearish colour; the outline marks the whole
+       two- or three-candle shape, not just the trigger candle. At 3 px per bar
+       a 1 px outline disappeared, so the body also gets a light wash. In filter
+       mode the colour already carries the pattern, so the outline is skipped. */
+    if (state.patternsOn && patIndex.size && !filterOn) {
+      for (const index of patIndex.keys()) {
+        if (index < a || index > b) continue;
+        const [, o, h, l, c] = bars[index];
+        const x = xOf(index, L, a, b);
+        const yHigh = yOf(h, L, lo, hi);
+        const yLow = yOf(l, L, lo, hi);
+        const y1 = yOf(Math.max(o, c), L, lo, hi);
+        const y2 = yOf(Math.min(o, c), L, lo, hi);
+        const half = Math.max(1.5, bodyW / 2);
+        ctx.fillStyle = "rgba(255,255,255,.16)";
+        ctx.fillRect(x - half, y1, half * 2, Math.max(1, y2 - y1));
+        ctx.strokeStyle = COLORS.pattern;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(Math.round(x) + 0.5, yHigh - 1);
+        ctx.lineTo(Math.round(x) + 0.5, yLow + 1);
+        ctx.stroke();
+        ctx.strokeRect(x - half - 1, y1 - 1, half * 2 + 2, Math.max(1, y2 - y1) + 2);
+      }
+    }
+
+    /* Zones are switched off (ADR-046). Original layer kept for reference:
+    if (state.zonesOn && ZONES_ON && s.zones) {
+      ctx.font = "600 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+      ctx.textAlign = "left";
+      for (const zone of s.zones) {
+        if (zone.s > b || zone.e < a) continue;
+        const x1 = xOf(Math.max(zone.s, a), L, a, b);
+        const x2 = xOf(Math.min(zone.e, b), L, a, b);
+        const yTop = yOf(zone.t, L, lo, hi);
+        const yBottom = yOf(zone.b, L, lo, hi);
+        const alive = zone.brk === "alive";
+        const base = alive ? COLORS.zone : COLORS.zoneBroken;
+        ctx.fillStyle = alive ? COLORS.zoneFill : COLORS.zoneFillBroken;
+        ctx.fillRect(x1, yTop, Math.max(1, x2 - x1), Math.max(1, yBottom - yTop));
+        ctx.strokeStyle = base;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([5, 4]);
+        ctx.strokeRect(Math.round(x1) + 0.5, Math.round(yTop) + 0.5,
+          Math.max(1, x2 - x1), Math.max(1, yBottom - yTop));
+        ctx.setLineDash([]);
+        const label = zone.w.toFixed(1) + "%";
+        const tw = ctx.measureText(label).width;
+        if (x2 - x1 > tw + 12) {
+          ctx.fillStyle = "#0d1017";
+          ctx.fillRect(x1 + 4, yTop + 2, tw + 8, 14);
+          ctx.fillStyle = base;
+          ctx.fillText(label, x1 + 8, yTop + 13);
+        }
+      }
+    }
+    */
+
+    /* Test TP/SL: a short line at the stop on the signal bar (3 bars wide), a
+       small square at the entry and a straight line to the exit (ADR-047). */
+    if (state.tradesOn && TRADES_ON && s.trades) {
+      for (const trade of s.trades) {
+        if (trade.ei === null || trade.ep === null) continue;
+        const color = trade.d === "bull" ? COLORS.patternBull : COLORS.patternBear;
+        const xStop1 = xOf(Math.max(trade.si - 1, a), L, a, b);
+        const xStop2 = xOf(Math.min(trade.si + 1, b), L, a, b);
+        if (trade.si + 1 >= a && trade.si - 1 <= b) {
+          const yStop = yOf(trade.sl, L, lo, hi);
+          ctx.strokeStyle = color;
+          ctx.globalAlpha = 0.55;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(xStop1, Math.round(yStop) + 0.5);
+          ctx.lineTo(xStop2, Math.round(yStop) + 0.5);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+        const exitIndex = trade.xi === null ? bars.length - 1 : trade.xi;
+        const exitPrice = trade.xp === null ? bars[exitIndex][4] : trade.xp;
+        if (trade.ei > b || exitIndex < a) continue;
+        const xEntry = xOf(trade.ei, L, a, b);
+        const xExit = xOf(exitIndex, L, a, b);
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = 0.7;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(xEntry, yOf(trade.ep, L, lo, hi));
+        ctx.lineTo(xExit, yOf(exitPrice, L, lo, hi));
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        const yEntry = yOf(trade.ep, L, lo, hi);
+        ctx.fillStyle = color;
+        ctx.fillRect(xEntry - 2.5, yEntry - 2.5, 5, 5);
+        ctx.fillStyle = "#0d1017";
+        ctx.fillRect(xExit - 1.5, yOf(exitPrice, L, lo, hi) - 1.5, 3, 3);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(xExit - 1.5, yOf(exitPrice, L, lo, hi) - 1.5, 3, 3);
+      }
+    }
+
+    /* levels */
+    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.textAlign = "left";
+    for (const lv of s.levels) {
+      if (state.aliveOnly && lv.breakI !== null) continue;
+      const start = lv.i;
+      const end = lv.breakI !== null ? lv.breakI : bars.length - 1;
+      if (start > b || end < a) continue;
+      const x1 = xOf(Math.max(start, a), L, a, b);
+      const x2 = xOf(Math.min(end, b), L, a, b);
+      const y = yOf(lv.p, L, lo, hi);
+      const alive = lv.breakI === null;
+      const base = lv.kind === "high" ? COLORS.res : COLORS.sup;
+      ctx.strokeStyle = alive ? base : COLORS.broken;
+      ctx.globalAlpha = alive ? 0.85 : 0.45;
+      ctx.lineWidth = alive ? 1.4 : 1;
+      ctx.setLineDash(alive ? [] : [4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(x1, Math.round(y) + 0.5);
+      ctx.lineTo(x2, Math.round(y) + 0.5);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (alive) {
+        // Keep the price chip inside the plot: at the right edge it used to sit
+        // on top of the axis numbers.
+        const label = price(lv.p);
+        const tw = ctx.measureText(label).width;
+        const plotRight = PAD.l + plotWidth(L);
+        let lx = Math.min(x2, plotRight) - tw - 8;
+        if (lx < x1 + 4) lx = Math.min(x1 + 4, plotRight - tw - 8);
+        ctx.globalAlpha = 0.94;
+        ctx.fillStyle = "#0d1017";
+        ctx.fillRect(lx - 4, y - 8, tw + 8, 15);
+        ctx.fillStyle = base;
+        ctx.fillText(label, lx, y);
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    /* minor extrema: white dots only, no lines, drawn under the major ones.
+       Solid white: at 0.62 alpha on a dark chart they disappeared among the
+       candle wicks. */
+    if (state.minorOn && s.minor) {
+      for (const ex of s.minor) {
+        if (ex.i < a || ex.i > b) continue;
+        const x = xOf(ex.i, L, a, b);
+        const y = yOf(ex.p, L, lo, hi);
+        ctx.beginPath();
+        ctx.arc(x, y, 2.1, 0, Math.PI * 2);
+        ctx.fillStyle = COLORS.minor;
+        ctx.fill();
+      }
+    }
+
+    /* extrema dots */
+    for (const ex of s.extrema) {
+      if (ex.i < a || ex.i > b) continue;
+      const x = xOf(ex.i, L, a, b);
+      const y = yOf(ex.p, L, lo, hi);
+      ctx.beginPath();
+      ctx.arc(x, y, 3.4, 0, Math.PI * 2);
+      ctx.fillStyle = ex.kind === "high" ? COLORS.res : COLORS.sup;
+      ctx.fill();
+      ctx.strokeStyle = "rgba(8,10,14,.85)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    /* doji in an extremum: a small triangle just outside the bar's shadow,
+       pointing at the candle. Above a top, below a bottom. */
+    if (state.dojiOn && DOJI_ON && s.doji) {
+      const size = 4.5;
+      const gap = 4;
+      ctx.fillStyle = COLORS.doji;
+      for (const item of s.doji) {
+        if (item.i < a || item.i > b) continue;
+        const bar = bars[item.i];
+        const x = xOf(item.i, L, a, b);
+        ctx.beginPath();
+        if (item.kind === "high") {
+          const y = yOf(bar[2], L, lo, hi) - gap;
+          ctx.moveTo(x, y);
+          ctx.lineTo(x - size, y - size * 1.5);
+          ctx.lineTo(x + size, y - size * 1.5);
+        } else {
+          const y = yOf(bar[3], L, lo, hi) + gap;
+          ctx.moveTo(x, y);
+          ctx.lineTo(x - size, y + size * 1.5);
+          ctx.lineTo(x + size, y + size * 1.5);
+        }
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    /* time axis */
+    ctx.fillStyle = COLORS.axis;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    const tickEvery = Math.max(1, Math.ceil((b - a + 1) / 7));
+    for (let i = a; i <= b; i += tickEvery) {
+      const x = xOf(i, L, a, b);
+      const date = new Date(bars[i][0]);
+      const label = state.tf === "1d" ? fmtDay.format(date) : fmtHour.format(date);
+      ctx.fillText(label, Math.min(Math.max(x, PAD.l + 20), PAD.l + plotWidth(L) - 20), L.h - PAD.b + 6);
+    }
+
+    /* crosshair */
+    if (state.hover) {
+      const { i, y } = state.hover;
+      const x = xOf(i, L, a, b);
+      ctx.strokeStyle = COLORS.cross;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(x + 0.5, L.top);
+      ctx.lineTo(x + 0.5, L.volBottom);
+      ctx.moveTo(PAD.l, y + 0.5);
+      ctx.lineTo(PAD.l + plotWidth(L), y + 0.5);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const value = lo + ((L.bottom - y) / (L.bottom - L.top)) * (hi - lo);
+      ctx.fillStyle = "#0d1017";
+      ctx.fillRect(PAD.l + plotWidth(L) + 2, y - 9, 78, 18);
+      ctx.strokeStyle = COLORS.cross;
+      ctx.strokeRect(PAD.l + plotWidth(L) + 2.5, y - 8.5, 77, 17);
+      ctx.fillStyle = "#e6e9ef";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(price(value), PAD.l + plotWidth(L) + 8, y);
+    }
+  }
+
+  /* ---------- tooltip ---------- */
+  function updateTip(evt) {
+    const s = slice();
+    if (!s || !s.bars.length || !state.hover) { tip.hidden = true; return; }
+    const bar = s.bars[state.hover.i];
+    const date = new Date(bar[0]);
+    const bull = bar[4] >= bar[1];
+    tip.innerHTML =
+      '<div class="t">' + fmtTime.format(date) + "</div>" +
+      '<div class="row"><span>O</span><span>' + price(bar[1]) + "</span></div>" +
+      '<div class="row"><span>H</span><span>' + price(bar[2]) + "</span></div>" +
+      '<div class="row"><span>L</span><span>' + price(bar[3]) + "</span></div>" +
+      '<div class="row"><span>C</span><span style="color:' + (bull ? COLORS.up : COLORS.down) + '">' + price(bar[4]) + "</span></div>" +
+      '<div class="row"><span>V</span><span>' + Math.round(bar[5]).toLocaleString("ru-RU") + "</span></div>";
+    const names = state.patternsOn ? patternIndex(s).get(state.hover.i) : null;
+    if (names && names.names.length) {
+      tip.innerHTML += '<div class="row pat"><span>паттерн</span><span>' +
+        names.names.join(", ") + "</span></div>";
+    }
+    tip.hidden = false;
+    const rect = canvas.getBoundingClientRect();
+    const x = evt.clientX - rect.left;
+    const y = evt.clientY - rect.top;
+    const w = tip.offsetWidth, h = tip.offsetHeight;
+    tip.style.left = (x + w + 18 > rect.width ? x - w - 14 : x + 14) + "px";
+    tip.style.top = Math.max(6, Math.min(y - h / 2, rect.height - h - 6)) + "px";
+  }
+
+  function indexAt(clientX) {
+    const s = slice();
+    if (!s) return null;
+    const L = measure();
+    const [a, b] = state.view;
+    const rect = canvas.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const idx = a + Math.floor((x - PAD.l) / barWidth(L, a, b));
+    if (idx < a || idx > b) return null;
+    return Math.max(0, Math.min(s.bars.length - 1, idx));
+  }
+
+  /* ---------- ui ---------- */
+  function chip(label, pressed, onClick, title) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = label;
+    b.setAttribute("aria-pressed", String(pressed));
+    if (title) b.title = title;
+    b.addEventListener("click", onClick);
+    return b;
+  }
+
+  function renderSegments() {
+    tickersBox.replaceChildren(...tickers.map((t) =>
+      chip(t, t === state.ticker, () => { state.ticker = t; state.view = null; sync(); })));
+    tfBox.replaceChildren(...timeframes.map((tf) =>
+      chip(tf, tf === state.tf, () => { state.tf = tf; state.view = null; sync(); })));
+  }
+
+  function renderStats() {
+    const s = slice();
+    if (!s || !s.bars.length) { statsBox.replaceChildren(); return; }
+    const sm = s.summary;
+    const last = new Date(s.bars[s.bars.length - 1][0]);
+    const items = [
+      ["Баров", s.bars.length],
+      ["Линий", sm.levels],
+      ["Точек", sm.points ?? sm.levels],
+    ];
+    /* Zones are switched off (ADR-046). */
+    // if (ZONES_ON) items.push(["Зон", sm.zones ?? 0]);
+    items.push(
+      ["Сопротивлений", sm.highs, "res"],
+      ["Поддержек", sm.lows, "sup"],
+      ["Живых", sm.alive],
+      ["Пробитых", sm.broken],
+    );
+    if (state.minorOn && sm.minor) items.push(["Мелких", sm.minor]);
+    if (state.dojiOn && DOJI_ON && sm.doji) items.push(["Дожей", sm.doji]);
+    if (state.patternsOn && PATTERNS_ON && sm.patterns) items.push(["Паттернов", sm.patterns]);
+    if (state.tradesOn && TRADES_ON && sm.trades) {
+      items.push(["Сигналов", sm.trades]);
+      items.push(["Win Rate", sm.win_rate + "%"]);
+    }
+    statsBox.replaceChildren(...items.map(([label, value, cls]) => {
+      const el = document.createElement("span");
+      el.className = "pill" + (cls ? " " + cls : "");
+      el.innerHTML = label + " <b>" + value + "</b>";
+      return el;
+    }));
+    subtitle.textContent = state.ticker + " · " + state.tf + " · последний бар " + fmtTime.format(last);
+    paramsBox.textContent = DATA.meta.params;
+  }
+
+  function renderLevels() {
+    const s = slice();
+    levelsBox.replaceChildren();
+    if (!s || !s.levels.length) {
+      const li = document.createElement("li");
+      li.className = "empty-list";
+      li.textContent = "Экстремумов нет — фильтры не пропустили ни одной точки";
+      levelsBox.append(li);
+      sideCount.textContent = "0";
+      return;
+    }
+    const rows = s.levels
+      .filter((lv) => !state.aliveOnly || lv.breakI === null)
+      .slice()
+      .sort((x, y) => y.i - x.i);
+    sideCount.textContent = String(rows.length);
+    for (const lv of rows) {
+      const li = document.createElement("li");
+      li.tabIndex = 0;
+      const alive = lv.breakI === null;
+      const mark = document.createElement("span");
+      mark.className = "mark " + (alive ? lv.kind : "broken");
+      const main = document.createElement("div");
+      main.className = "main";
+      const p = document.createElement("div");
+      p.className = "price";
+      p.textContent = price(lv.p);
+      const pts = lv.pts && lv.pts.length ? lv.pts : [{ i: lv.i, t: lv.t, p: lv.p }];
+      if (pts.length > 1) {
+        const mult = document.createElement("i");
+        mult.className = "mult";
+        mult.textContent = "×" + pts.length;
+        p.append(mult);
+      }
+      const when = document.createElement("div");
+      when.className = "when";
+      const kindLabel = lv.kind === "high" ? "макс" : "мин";
+      const first = fmtTime.format(new Date(lv.t));
+      if (pts.length > 1) {
+        const last = fmtTime.format(new Date(pts[pts.length - 1].t));
+        when.textContent = kindLabel + " · " + first + " … " + last;
+      } else {
+        when.textContent = kindLabel + " · " + first;
+      }
+      main.append(p, when);
+      li.append(mark, main);
+      const tag = document.createElement("span");
+      tag.className = "tag" + (alive ? " alive" : "");
+      tag.textContent = alive ? "живой" : "пробит";
+      li.append(tag);
+      const tips = pts.length > 1
+        ? ["средняя из точек: " + pts.map((pt) => price(pt.p) + " " + fmtTime.format(new Date(pt.t))).join(" · ")]
+        : [];
+      if (!alive && lv.breakT) tips.push("пробой " + fmtTime.format(new Date(lv.breakT)) + " по " + price(lv.breakP));
+      if (tips.length) li.title = tips.join("\n");
+      const focus = () => {
+        const half = Math.max(30, Math.round((state.view ? state.view[1] - state.view[0] : 120) / 2));
+        state.view = [lv.i - half, lv.i + half];
+        draw();
+      };
+      li.addEventListener("click", focus);
+      li.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); focus(); }
+      });
+      levelsBox.append(li);
+    }
+  }
+
+  /* Zones are switched off (ADR-046). `renderZones()` kept for reference.
+  function renderZones() {
+    const s = slice();
+    levelsBox.replaceChildren();
+    if (!s || !s.zones || !s.zones.length) {
+      const li = document.createElement("li");
+      li.className = "empty-list";
+      li.textContent = "Зон консолидации нет — фильтры не пропустили ни одной";
+      levelsBox.append(li);
+      sideCount.textContent = "0";
+      return;
+    }
+    const rows = s.zones
+      .filter((zone) => !state.aliveOnly || zone.brk === "alive")
+      .slice()
+      .sort((x, y) => y.e - x.e);
+    sideCount.textContent = String(rows.length);
+    for (const zone of rows) {
+      const li = document.createElement("li");
+      li.tabIndex = 0;
+      const alive = zone.brk === "alive";
+      const mark = document.createElement("span");
+      mark.className = "zone-bar";
+      mark.style.opacity = alive ? "1" : ".45";
+      const main = document.createElement("div");
+      main.className = "main";
+      const p = document.createElement("div");
+      p.className = "price";
+      p.textContent = price(zone.b) + " – " + price(zone.t);
+      const when = document.createElement("div");
+      when.className = "when";
+      when.textContent =
+        zone.w.toFixed(1) + "% · " + zone.bars + " бар · " +
+        zone.tt + "/" + zone.tb + " касаний";
+      main.append(p, when);
+      li.append(mark, main);
+      const tag = document.createElement("span");
+      tag.className = "tag" + (alive ? " alive" : "");
+      tag.textContent = alive ? "живая" : (zone.brk === "up" ? "вверх" : "вниз");
+      li.append(tag);
+      const from = fmtTime.format(new Date(s.bars[zone.s][0]));
+      const to = fmtTime.format(new Date(s.bars[zone.e][0]));
+      li.title = from + " → " + to + (zone.brkT ? "\nпробой " + fmtTime.format(new Date(zone.brkT)) : "");
+      const focus = () => {
+        const half = Math.max(30, Math.round((state.view ? state.view[1] - state.view[0] : 120) / 2));
+        const mid = Math.round((zone.s + zone.e) / 2);
+        state.view = [mid - half, mid + half];
+        draw();
+      };
+      li.addEventListener("click", focus);
+      li.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); focus(); }
+      });
+      levelsBox.append(li);
+    }
+  }
+  */
+
+  /* Test TP/SL per formation: name, entry, result, days in the trade (ADR-047). */
+  function renderSignals() {
+    const s = slice();
+    levelsBox.replaceChildren();
+    if (!s || !s.trades || !s.trades.length) {
+      const li = document.createElement("li");
+      li.className = "empty-list";
+      li.textContent = "Сигналов нет — формаций с направлением не нашлось";
+      levelsBox.append(li);
+      sideCount.textContent = "0";
+      return;
+    }
+    const rows = s.trades.slice().sort((x, y) => y.si - x.si);
+    sideCount.textContent = String(rows.length);
+    const head = document.createElement("li");
+    head.className = "winrate";
+    const left = document.createElement("span");
+    left.textContent = "Win Rate · " + (s.summary.wins ?? 0) + " из " + (s.summary.closed ?? 0);
+    const right = document.createElement("b");
+    right.textContent = (s.summary.win_rate ?? 0) + "%";
+    head.append(left, right);
+    levelsBox.append(head);
+    for (const trade of rows) {
+      const li = document.createElement("li");
+      li.tabIndex = 0;
+      const mark = document.createElement("span");
+      mark.className = "mark " + trade.d;
+      const main = document.createElement("div");
+      main.className = "main";
+      const p = document.createElement("div");
+      p.className = "price";
+      p.textContent = PATTERN_NAMES[trade.n] || trade.n;
+      const when = document.createElement("div");
+      when.className = "when";
+      const entry = trade.ep === null ? "нет входа" : "вход " + price(trade.ep);
+      const result = trade.rp === null ? "" : " · " + (trade.rp > 0 ? "+" : "") + trade.rp + "%";
+      let days = "";
+      if (trade.days !== null) {
+        days = trade.days >= 1
+          ? " · " + trade.days.toFixed(1) + " дн"
+          : " · " + (trade.days * 24).toFixed(1) + " ч";
+      }
+      when.textContent = entry + result + days;
+      main.append(p, when);
+      li.append(mark, main);
+      const tag = document.createElement("span");
+      const cls = trade.xk === "TP" ? " win" : trade.xk === "SL" ? " loss" : " open";
+      tag.className = "tag" + cls;
+      tag.textContent = trade.xk === "TP" ? "TP" : trade.xk === "SL" ? "SL" : trade.xk === "open" ? "открыта" : "—";
+      li.append(tag);
+      const tips = [
+        fmtTime.format(new Date(s.bars[trade.si][0])) + " · " + (PATTERN_NAMES[trade.n] || trade.n),
+        "вход " + (trade.ep === null ? "—" : price(trade.ep)),
+        "SL " + price(trade.sl) + (trade.tp === null ? "" : " · TP " + price(trade.tp)),
+      ];
+      if (trade.xp !== null) tips.push("выход " + price(trade.xp) + " · " + (trade.xk === "TP" ? "тейк" : "стоп"));
+      if (trade.rr !== null) tips.push("результат " + trade.rr + " R");
+      li.title = tips.join("\n");
+      const from = trade.si;
+      const to = trade.xi === null ? s.bars.length - 1 : trade.xi;
+      const focus = () => {
+        const half = Math.max(30, Math.round((state.view ? state.view[1] - state.view[0] : 120) / 2));
+        const mid = Math.round((from + to) / 2);
+        state.view = [mid - half, mid + half];
+        draw();
+      };
+      li.addEventListener("click", focus);
+      li.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); focus(); }
+      });
+      levelsBox.append(li);
+    }
+  }
+
+  function renderSide() {
+    tabLevels.setAttribute("aria-selected", String(state.side === "levels"));
+    if (TRADES_ON) tabSignals.setAttribute("aria-selected", String(state.side === "signals"));
+    /* Zones are switched off (ADR-046). */
+    // tabZones.setAttribute("aria-selected", String(state.side === "zones"));
+    // if (state.side === "zones" && ZONES_ON) renderZones();
+    // else renderLevels();
+    if (state.side === "signals" && TRADES_ON) renderSignals();
+    else renderLevels();
+  }
+
+  function sync() {
+    renderSegments();
+    renderStats();
+    renderSide();
+    syncLegend();
+    draw();
+  }
+
+  /* ---------- interactions ---------- */
+  canvas.addEventListener("mousemove", (evt) => {
+    if (state.drag) {
+      const s = slice();
+      if (!s) return;
+      const L = measure();
+      const bw = barWidth(L, state.view[0], state.view[1]);
+      const shift = Math.round((state.drag.x - evt.clientX) / bw);
+      const span = state.drag.b - state.drag.a;
+      let a = state.drag.a + shift;
+      a = Math.max(0, Math.min(a, s.bars.length - 1 - span));
+      state.view = [a, a + span];
+      draw();
+      tip.hidden = true;
+      return;
+    }
+    const idx = indexAt(evt.clientX);
+    const rect = canvas.getBoundingClientRect();
+    state.hover = idx === null ? null : { i: idx, y: evt.clientY - rect.top };
+    draw();
+    updateTip(evt);
+  });
+
+  canvas.addEventListener("mouseleave", () => {
+    state.hover = null;
+    tip.hidden = true;
+    draw();
+  });
+
+  canvas.addEventListener("mousedown", (evt) => {
+    const s = slice();
+    if (!s) return;
+    state.drag = { x: evt.clientX, a: state.view[0], b: state.view[1] };
+    canvas.classList.add("panning");
+  });
+
+  window.addEventListener("mouseup", () => {
+    state.drag = null;
+    canvas.classList.remove("panning");
+  });
+
+  canvas.addEventListener("wheel", (evt) => {
+    const s = slice();
+    if (!s || !s.bars.length) return;
+    evt.preventDefault();
+    const L = measure();
+    const [a, b] = state.view;
+    const rect = canvas.getBoundingClientRect();
+    const ratio = Math.min(0.95, Math.max(0.05, (evt.clientX - rect.left - PAD.l) / plotWidth(L)));
+    const anchor = a + ratio * (b - a);
+    const factor = evt.deltaY > 0 ? 1.18 : 1 / 1.18;
+    const span = Math.max(20, Math.min(s.bars.length, Math.round((b - a + 1) * factor)));
+    let na = Math.round(anchor - ratio * (span - 1));
+    na = Math.max(0, Math.min(na, s.bars.length - span));
+    state.view = [na, na + span - 1];
+    draw();
+  }, { passive: false });
+
+  aliveOnly.addEventListener("change", () => {
+    state.aliveOnly = aliveOnly.checked;
+    renderSide();
+    draw();
+  });
+
+  minorOn.addEventListener("change", () => {
+    state.minorOn = minorOn.checked;
+    renderStats();
+    draw();
+  });
+
+  ema100On.addEventListener("change", () => {
+    state.ema100 = ema100On.checked;
+    draw();
+  });
+
+  ema200On.addEventListener("change", () => {
+    state.ema200 = ema200On.checked;
+    draw();
+  });
+
+  /* Zones are switched off (ADR-046).
+  zonesOn.addEventListener("change", () => {
+    state.zonesOn = zonesOn.checked;
+    draw();
+  });
+  */
+
+  dojiOn.addEventListener("change", () => {
+    state.dojiOn = dojiOn.checked;
+    renderStats();
+    draw();
+  });
+
+  patternsOn.addEventListener("change", () => {
+    state.patternsOn = patternsOn.checked;
+    if (!state.patternsOn) {
+      state.patternFilter = false;
+      patternFilterOn.checked = false;
+    }
+    syncLegend();
+    renderStats();
+    draw();
+  });
+
+  patternFilterOn.addEventListener("change", () => {
+    state.patternFilter = patternFilterOn.checked;
+    if (state.patternFilter && !state.patternsOn) {
+      state.patternsOn = true;
+      patternsOn.checked = true;
+    }
+    syncLegend();
+    draw();
+  });
+
+  /* The legend shows the outline swatch by default and the three filter
+     colours while the filter is on — the two modes never appear together. */
+  function syncLegend() {
+    if (!PATTERNS_ON) return;
+    const filter = state.patternFilter && state.patternsOn;
+    legendPattern.hidden = filter;
+    legendFilter.hidden = !filter;
+  }
+
+  tabLevels.addEventListener("click", () => {
+    state.side = "levels";
+    renderSide();
+  });
+
+  if (TRADES_ON) {
+    tabSignals.addEventListener("click", () => {
+      state.side = "signals";
+      renderSide();
+    });
+  }
+
+  tradesOn.addEventListener("change", () => {
+    state.tradesOn = tradesOn.checked;
+    legendTrades.hidden = !state.tradesOn;
+    renderStats();
+    draw();
+  });
+  legendTrades.hidden = !state.tradesOn;
+
+  /* Zones are switched off (ADR-046).
+  tabZones.addEventListener("click", () => {
+    state.side = "zones";
+    renderSide();
+  });
+  */
+
+  document.getElementById("reset").addEventListener("click", () => {
+    state.view = null;
+    draw();
+  });
+
+  document.getElementById("all").addEventListener("click", () => {
+    const s = slice();
+    if (!s || !s.bars.length) return;
+    state.view = [0, s.bars.length - 1];
+    draw();
+  });
+
+  document.addEventListener("keydown", (evt) => {
+    if (evt.target && /^(INPUT|TEXTAREA|SELECT)$/.test(evt.target.tagName)) return;
+    const map = { "1": 0, "2": 1, "3": 2, "4": 3 };
+    if (evt.key in map && tickers[map[evt.key]]) {
+      state.ticker = tickers[map[evt.key]];
+      state.view = null; sync(); return;
+    }
+    const tfKey = evt.key.toLowerCase();
+    const tfMap = { h: "1h", "4": "4h", d: "1d" };
+    if (tfMap[tfKey] && timeframes.includes(tfMap[tfKey])) {
+      state.tf = tfMap[tfKey];
+      state.view = null; sync(); return;
+    }
+    if (tfKey === "r") { state.view = null; draw(); }
+    if (tfKey === "p" && PATTERNS_ON) {
+      state.patternFilter = !state.patternFilter;
+      patternFilterOn.checked = state.patternFilter;
+      if (state.patternFilter && !state.patternsOn) {
+        state.patternsOn = true;
+        patternsOn.checked = true;
+        renderStats();
+      }
+      syncLegend();
+      draw();
+      return;
+    }
+    if (tfKey === "a") {
+      const s = slice();
+      if (s && s.bars.length) { state.view = [0, s.bars.length - 1]; draw(); }
+    }
+  });
+
+  new ResizeObserver(() => draw()).observe(canvas);
+
+  sync();
+})();
+</script>
+</body>
+</html>
