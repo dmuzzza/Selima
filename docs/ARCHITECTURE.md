@@ -89,7 +89,8 @@ p_selima_v8.1/
 │   ├── __init__.py                    пакет
 │   │
 │   ├── market_data/                   [C]
-│   │   ├── models.py                  dataclass Candle (OHLCV + is_complete + candle_source)
+│   │   ├── models.py                  dataclass Candle (OHLCV + is_complete + candle_source +
+│   │   │                              опциональные volume_buy/volume_sell, ADR-050)
 │   │   ├── timeframe.py               Enum Timeframe: 30m/1h/4h/1d/1w → CandleInterval
 │   │   ├── preparation.py             prepare_candles(): один ряд для бэктеста и live —
 │   │   │                              сортировка, отбрасывание `volume <= 0`, прогрев min_bars (ADR-028)
@@ -215,7 +216,9 @@ p_selima_v8.1/
 │   │   ├── situation.py               [C] снимок ситуации: экстремумы по телам (окно 15,
 │   │   │                                  ход 0.8/1.5/2.5%), уровни до первого уверенного
 │   │   │                                  пробоя (0.1/0.3/0.5% от цены линии) и склейка
-│   │   │                                  близких уровней по средней (`merge_levels`) (ADR-042)
+│   │   │                                  близких уровней по средней (`merge_levels`):
+│   │   │                                  полоса цены 0.4% и не дальше 150 баров по
+│   │   │                                  времени (`max_span_bars`) (ADR-042, ADR-049)
 │   │   ├── situation_template.html    [C] самодостаточная страница снимка: Canvas + vanilla JS,
 │   │   │                                  без CDN; фильтры тикер/ТФ/только живые, зум, список
 │   │   │                                  уровней, EMA 100/200, хоткеи (ADR-042, ADR-043);
@@ -236,7 +239,20 @@ p_selima_v8.1/
 │   │   │                                  триггера, стоп за экстремумом всех баров формации + запас
 │   │   │                                  в bps, тейк `вход ± mult·R` (1h ×2, 4h ×3, 1d ×4),
 │   │   │                                  SL-first в одной свече, лимит баров с меткой `open`;
-│   │   │                                  `plan_trades`, `summarize_trades` (ADR-047)
+│   │   │                                  `plan_trades`, `summarize_trades`, публичный `walk_exit`
+│   │   │                                  с `stop=None`/`take=None` (ADR-047, ADR-048)
+│   │   ├── pattern_audit.py            [C] screening «почему так много стопов»: признаки
+│   │   │                                  сигнального бара (`bar_features`, `CONDITIONS`),
+│   │   │                                  матрица по индикаторам и формациям, инверсия сигнала
+│   │   │                                  (`mirror_plan`/`inversion_rows`), экскурсии в R,
+│   │   │                                  сетка выходов по ATR, случайные входы как пол шума
+│   │   │                                  (`random_baseline`), тайминг выходов, судьба
+│   │   │                                  незакрытых (`open_fate`) (ADR-048)
+│   │   ├── pattern_audit_report.py      [C] самодостаточная HTML-страница аудита:
+│   │   │                                  вкладки «Лонги»/«Шорты», KPI, выводы из payload,
+│   │   │                                  полоса шума против реального win rate, матрицы
+│   │   │                                  со стековым баром, heatmap сетки, бары тайминга,
+│   │   │                                  сортировка таблиц по клику; без CDN (ADR-048)
 │   │   └── adaptive_ma.py             [C] `sma()` + `ema()` + `deadband_ma()`: MA с мёртвой
 │   │                                      зоной, режимы pairwise / cumulative, причинный
 │   │                                      фильтр (ADR-040); `ema()` — EMA 100/200 снимка
@@ -306,7 +322,8 @@ p_selima_v8.1/
 │   └── ui/{components,chart_builder,layout}.py   компоненты, графики (881 строка), layout
 │
 ├── migrations/                        [T] ручные миграции (SQLite: add_hash, lot_size, position_id,
-│                                          stop_orders, constraint; PostgreSQL: add_signal_key)
+│                                          stop_orders, constraint; PostgreSQL: add_signal_key,
+│                                          add_volume_buy_sell)
 ├── scripts/                           [T] экспорт сделок/свечей, отчёт, top10 по объёму,
 │                                          таблица FIGI, проверка constraint,
 │                                          __init__.py — пакет, чтобы evaluate переиспользовал раннеры verdict,
@@ -338,6 +355,12 @@ p_selima_v8.1/
 │                                          --doji-ratio/--no-patterns/--no-pattern-holidays/
 │                                          --sl-pad-bps/--trade-bars/--no-trades,
 │                                          зоны консолидации отключены — ADR-042…ADR-047),
+│                                          pattern_audit.py (screening «почему так много стопов»:
+│                                          матрица по индикаторам и формациям, инверсия сигнала,
+│                                          экскурсии в R, сетка ATR-стопов, случайные входы как
+│                                          пол шума, тайминг выходов, судьба незакрытых;
+│                                          --tickers/--tf/--bars/--trials/--extension/--min-trades,
+│                                          отчёт в out/pattern_audit.md + .json + .html, ADR-048),
 │                                          tickers_figi_table.py (резолв FIGI: class_code TQBR,
 │                                          торгуемость, неоднозначность — ошибка; --write добавляет
 │                                          новые тикеры как enabled=false, ADR-036),
@@ -598,6 +621,7 @@ PENDING), затем сверка стоп-ордеров; закрывает с
 | open_time | DateTime(timezone=True) | **MSK** после `_convert_utc_to_msk` |
 | open/high/low/close | Numeric(14,6) | |
 | volume | BigInteger | |
+| volume_buy / volume_sell | BigInteger NULL | объём по сторонам сделки в лотах, из API (ADR-050); NULL у строк, загруженных до миграции |
 | is_complete | Boolean | |
 | candle_source | Integer | 0 UNSPECIFIED, 1 EXCHANGE, 2 DEALER_WEEKEND. Фактически в базе у всех 164 306 баров `1`, включая 7885 weekend-баров, поэтому маркер `== 2` для определения выходного бара непригоден (ADR-031); выходной бар определяется `open_time.weekday() >= 5` в MSK |
 
