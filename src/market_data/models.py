@@ -13,6 +13,10 @@ class Candle:
     volume: int
     is_complete: bool = True
     candle_source: Optional[int] = None  # 0, 1, 2 - как int из API
+    # Split volume by trade direction, in lots (T-Invest API). None for rows
+    # loaded before these fields were stored.
+    volume_buy: Optional[int] = None
+    volume_sell: Optional[int] = None
     
     @property
     def candle_source_name(self) -> str:

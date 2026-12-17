@@ -56,6 +56,8 @@ class TinkoffSDKBroker(AbstractBroker):
                         low=float(candle.low.units) + float(candle.low.nano) / 1e9,
                         close=float(candle.close.units) + float(candle.close.nano) / 1e9,
                         volume=candle.volume,
+                        volume_buy=self._optional_int(getattr(candle, "volume_buy", None)),
+                        volume_sell=self._optional_int(getattr(candle, "volume_sell", None)),
 
                         is_complete=candle.is_complete,      # ✅ Как есть из API
                         candle_source=candle.candle_source   # ✅ int (0, 1, 2)
@@ -71,6 +73,11 @@ class TinkoffSDKBroker(AbstractBroker):
             logger.error(f"✗ Failed to load candles: {e}")
             raise
     
+    @staticmethod
+    def _optional_int(value) -> Optional[int]:
+        """Volume split fields are optional: None when the API leaves them empty."""
+        return None if value is None else int(value)
+
     # ✅ НОВЫЙ ВСПОМОГАТЕЛЬНЫЙ МЕТОД
     @staticmethod
     def _parse_candle_source(candle_source) -> Optional[str]:

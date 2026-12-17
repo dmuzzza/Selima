@@ -39,6 +39,9 @@ class MarketData(Base):
     low          = Column(Numeric(14, 6), nullable=False)
     close        = Column(Numeric(14, 6), nullable=False)
     volume       = Column(BigInteger, nullable=False)
+    # Optional split by trade direction: NULL for rows loaded before the split.
+    volume_buy   = Column(BigInteger, nullable=True)
+    volume_sell  = Column(BigInteger, nullable=True)
     is_complete  = Column(Boolean, nullable=False, default=True)  # нативный bool
     candle_source = Column(Integer, nullable=True)
 
@@ -109,6 +112,8 @@ class HistoryManager:
                 low=candle.low,
                 close=candle.close,
                 volume=candle.volume,
+                volume_buy=candle.volume_buy,
+                volume_sell=candle.volume_sell,
                 is_complete=candle.is_complete,        
                 candle_source=candle.candle_source     
             )
@@ -194,6 +199,8 @@ class HistoryManager:
                     low=float(row.low),
                     close=float(row.close),
                     volume=int(row.volume),
+                    volume_buy=None if row.volume_buy is None else int(row.volume_buy),
+                    volume_sell=None if row.volume_sell is None else int(row.volume_sell),
                     is_complete=bool(row.is_complete),
                     candle_source=row.candle_source
                 )
@@ -423,6 +430,8 @@ class HistoryManager:
                 'low': candle.low,
                 'close': candle.close,
                 'volume': candle.volume,
+                'volume_buy': candle.volume_buy,
+                'volume_sell': candle.volume_sell,
                 'is_complete': candle.is_complete,
                 'candle_source': candle.candle_source
             }
@@ -433,16 +442,18 @@ class HistoryManager:
         sql = text("""
             INSERT INTO market_data
             (figi, ticker, timeframe, open_time, open, high, low, close, volume,
-            is_complete, candle_source)
+            volume_buy, volume_sell, is_complete, candle_source)
             VALUES
             (:figi, :ticker, :timeframe, :open_time, :open, :high, :low, :close, :volume,
-            :is_complete, :candle_source)
+            :volume_buy, :volume_sell, :is_complete, :candle_source)
             ON CONFLICT (figi, timeframe, open_time) DO UPDATE SET
                 open = EXCLUDED.open,
                 high = EXCLUDED.high,
                 low = EXCLUDED.low,
                 close = EXCLUDED.close,
                 volume = EXCLUDED.volume,
+                volume_buy = EXCLUDED.volume_buy,
+                volume_sell = EXCLUDED.volume_sell,
                 is_complete = EXCLUDED.is_complete,
                 candle_source = EXCLUDED.candle_source
         """)
