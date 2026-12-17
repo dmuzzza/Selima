@@ -296,6 +296,7 @@ def group_levels(
     levels: Sequence[Level],
     *,
     tolerance_pct: float = 0.4,
+    max_span_bars: int = 150,
 ) -> list[list[Level]]:
     """Group same-kind levels whose prices sit inside one `tolerance_pct` band.
 
@@ -303,9 +304,17 @@ def group_levels(
     chain of near prices cannot drift wider than the tolerance. Highs and lows
     are never grouped together: a resistance and a support a tick apart are two
     different lines.
+
+    Points must also be close in time: a group is closed when a member sits more
+    than `max_span_bars` bars after the group's first point. Without that limit
+    the price band alone merged touches a year apart — GAZP 1d high 130.89 on
+    30.08.2024 and 130.53 on 18.12.2025 became one line that ran 462 bars and
+    was crossed 51 times, which is a coincidence of prices, not a level.
     """
     if tolerance_pct < 0:
         raise ValueError(f"tolerance_pct must be >= 0, got {tolerance_pct}")
+    if max_span_bars < 0:
+        raise ValueError(f"max_span_bars must be >= 0, got {max_span_bars}")
 
     groups: list[list[Level]] = []
     for kind in (HIGH, LOW):
@@ -319,7 +328,11 @@ def group_levels(
                 prices = [level.price for level in current] + [item.price]
                 mean = sum(prices) / len(prices)
                 span = (max(prices) - min(prices)) / mean * 100.0 if mean else 0.0
-                if span > tolerance_pct:
+                too_wide = span > tolerance_pct
+                # Items are sorted by price, not by time: compare the ends.
+                indexes = [level.extremum.index for level in current] + [item.extremum.index]
+                too_long = max(indexes) - min(indexes) > max_span_bars
+                if too_wide or too_long:
                     groups.append(current)
                     current = []
             current.append(item)
@@ -334,6 +347,7 @@ def merge_levels(
     *,
     tolerance_pct: float = 0.4,
     break_pct: float = 0.1,
+    max_span_bars: int = 150,
 ) -> list[MergedLevel]:
     """Collapse near levels into one line at their average price.
 
@@ -341,7 +355,9 @@ def merge_levels(
     crossing. The result is sorted by the left end of the line.
     """
     merged: list[MergedLevel] = []
-    for group in group_levels(levels, tolerance_pct=tolerance_pct):
+    for group in group_levels(
+        levels, tolerance_pct=tolerance_pct, max_span_bars=max_span_bars
+    ):
         members = tuple(sorted((level.extremum for level in group), key=lambda item: item.index))
         price = sum(item.price for item in members) / len(members)
         found = _find_break(

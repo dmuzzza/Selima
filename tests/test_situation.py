@@ -205,6 +205,38 @@ def test_negative_tolerance_is_rejected():
         group_levels([Level(extremum=extremum(0, 2049.0))], tolerance_pct=-1.0)
 
 
+def test_points_far_apart_in_time_do_not_merge_even_at_the_same_price():
+    # GAZP 1d: high 130.89 on 30.08.2024 and 130.53 on 18.12.2025 sit 0.27%
+    # apart, but 392 bars apart. Merged, they drew one line over 462 bars
+    # crossed 51 times.
+    levels = [
+        Level(extremum=extremum(0, 130.89)),
+        Level(extremum=extremum(392, 130.53)),
+    ]
+
+    groups = group_levels(levels, tolerance_pct=0.4, max_span_bars=150)
+
+    # Groups come out sorted by price, one point each.
+    assert [[level.price for level in group] for group in groups] == [[130.53], [130.89]]
+
+
+def test_points_inside_the_span_limit_still_merge():
+    levels = [
+        Level(extremum=extremum(0, 130.89)),
+        Level(extremum=extremum(150, 130.53)),
+    ]
+
+    groups = group_levels(levels, tolerance_pct=0.4, max_span_bars=150)
+
+    assert len(groups) == 1
+    assert [level.price for level in groups[0]] == [130.53, 130.89]
+
+
+def test_negative_span_limit_is_rejected():
+    with pytest.raises(ValueError):
+        group_levels([Level(extremum=extremum(0, 2049.0))], max_span_bars=-1)
+
+
 def test_merged_level_reports_its_kind_and_ends():
     candles = flat(20)
     merged = merge_levels(

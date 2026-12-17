@@ -76,6 +76,11 @@ DEFAULT_WINDOW = 15
 #: one support. At 0.4 the 15 default slices gain five merges, all same-kind
 #: pairs 0.29-0.40% apart.
 DEFAULT_MERGE_PCT = 0.4
+#: Merged points must also be close in time: a point further than this many bars
+#: from the group's first point starts a new line. Price alone merged touches a
+#: year apart — GAZP 1d 30.08.2024 (130.89) and 18.12.2025 (130.53) became one
+#: line, 462 bars long and crossed 51 times.
+DEFAULT_MERGE_SPAN_BARS = 150
 #: (move threshold, break threshold) in percent, per timeframe — major scale.
 DEFAULT_THRESHOLDS = {"1h": (0.8, 0.1), "4h": (1.5, 0.3), "1d": (2.5, 0.5)}
 #: Fallback for a timeframe without its own entry.
@@ -227,6 +232,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=(
             "merge same-kind levels whose price band (max-min)/mean is within PCT "
             f"percent into one line at the average price; 0 disables (default {DEFAULT_MERGE_PCT:g})"
+        ),
+    )
+    parser.add_argument(
+        "--merge-span-bars",
+        type=int,
+        default=DEFAULT_MERGE_SPAN_BARS,
+        metavar="N",
+        help=(
+            "a merged line may span at most N bars from its first point; a further "
+            f"touch starts a new line (default {DEFAULT_MERGE_SPAN_BARS})"
         ),
     )
     parser.add_argument(
@@ -403,6 +418,7 @@ def build_slice(
     break_pct: float,
     minor_pct: float | None = None,
     merge_pct: float = DEFAULT_MERGE_PCT,
+    merge_span_bars: int = DEFAULT_MERGE_SPAN_BARS,
     doji_ratio: float = DEFAULT_DOJI_RATIO,
     patterns_enabled: bool = True,
     pattern_holidays: bool = True,
@@ -414,7 +430,13 @@ def build_slice(
     """One timeframe: major extrema with lines, minor extrema as dots only."""
     extrema = find_body_extrema(candles, window=window, min_move_pct=move_pct)
     raw = build_levels(candles, extrema, break_pct=break_pct)
-    levels = merge_levels(candles, raw, tolerance_pct=merge_pct, break_pct=break_pct)
+    levels = merge_levels(
+        candles,
+        raw,
+        tolerance_pct=merge_pct,
+        break_pct=break_pct,
+        max_span_bars=merge_span_bars,
+    )
     summary = summarize(levels)
     summary["bars"] = len(candles)
 
@@ -521,6 +543,7 @@ def params_line(
     trades_enabled: bool = True,
     sl_pad_bps: float = DEFAULT_SL_PAD_BPS,
     trade_bars: int = DEFAULT_MAX_BARS,
+    merge_span_bars: int = DEFAULT_MERGE_SPAN_BARS,
 ) -> str:
     parts = [
         f"{tf} {thresholds.get(tf, FALLBACK_THRESHOLDS)[0]:g}%/{thresholds.get(tf, FALLBACK_THRESHOLDS)[1]:g}%"
@@ -528,7 +551,7 @@ def params_line(
     ]
     line = f"окно {window} · {bars} свечей, показано {min(visible, bars)} · ход/пробой: " + " · ".join(parts)
     if merge_pct > 0:
-        line += f" · склейка ±{merge_pct:g}% по средней"
+        line += f" · склейка ±{merge_pct:g}% по средней, не дальше {merge_span_bars} баров"
     if doji_ratio > 0:
         line += f" · дожи: тело ≤ {doji_ratio * 100:g}% диапазона"
     if minor_enabled:
@@ -584,6 +607,7 @@ def main(argv: list[str] | None = None) -> int:
                 break_pct=break_pct,
                 minor_pct=minor_pct,
                 merge_pct=args.merge_pct,
+                merge_span_bars=args.merge_span_bars,
                 doji_ratio=args.doji_ratio,
                 patterns_enabled=not args.no_patterns,
                 pattern_holidays=not args.no_pattern_holidays,
@@ -641,6 +665,7 @@ def main(argv: list[str] | None = None) -> int:
                 trades_enabled=not args.no_trades,
                 sl_pad_bps=args.sl_pad_bps,
                 trade_bars=args.trade_bars,
+                merge_span_bars=args.merge_span_bars,
             )
         },
         "tickers": payload_tickers,
