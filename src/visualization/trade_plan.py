@@ -152,7 +152,7 @@ def plan_trades(
             # A zero risk means the entry already sits at the stop: no plan.
             continue
         take = entry + multiple * risk if long else entry - multiple * risk
-        exit_index, exit_price, exit_kind = _walk(
+        exit_index, exit_price, exit_kind = walk_exit(
             candles, entry_index, stop, take, long, max_bars
         )
         result_pct = result_r = None
@@ -187,27 +187,33 @@ def plan_trades(
     return plans
 
 
-def _walk(
+def walk_exit(
     candles: Sequence[Candle],
     entry_index: int,
-    stop: float,
-    take: float,
+    stop: float | None,
+    take: float | None,
     long: bool,
     max_bars: int,
-) -> tuple[int | None, float | None, str]:
-    """First stop or take profit within `max_bars` bars; stop wins a tie."""
+) -> tuple[int, float, str]:
+    """First stop or take profit within `max_bars` bars; the stop wins a tie.
+
+    `stop` or `take` may be `None`: the audit grid walks the same entries with
+    a stop only, with a target only, or with neither (a time exit), and the
+    caller must not duplicate this loop. Without either level the result is the
+    close of the last bar in the window, marked `open`.
+    """
     last = min(len(candles) - 1, entry_index + max_bars)
     for index in range(entry_index + 1, last + 1):
         candle = candles[index]
         if long:
-            if candle.low <= stop:
+            if stop is not None and candle.low <= stop:
                 return index, stop, SL
-            if candle.high >= take:
+            if take is not None and candle.high >= take:
                 return index, take, TP
         else:
-            if candle.high >= stop:
+            if stop is not None and candle.high >= stop:
                 return index, stop, SL
-            if candle.low <= take:
+            if take is not None and candle.low <= take:
                 return index, take, TP
     return last, candles[last].close, OPEN
 
