@@ -266,6 +266,7 @@ CI-прогон 18 упал именно так — `scheduler.py` открыв�
 | [docs/TASKS.md](docs/TASKS.md) | бэклог с приоритетами и критериями приёмки |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | принятые и предлагаемые архитектурные решения (ADR) |
 | [docs/CHANGELOG.md](docs/CHANGELOG.md) | история изменений (Keep a Changelog, SemVer) |
+| [docs/SITUATION_STRATEGY.md](docs/SITUATION_STRATEGY.md) | сводка работы по снимку ситуации и пробойной стратегии: файлы, тесты, задачи, ADR, открытые пункты |
 | [docs/PROJECT_DOCUMENTATION.md](docs/PROJECT_DOCUMENTATION.md) | **устарело**, оставлено как исторический контекст |
 
 ## Важно

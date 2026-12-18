@@ -108,6 +108,19 @@ def test_sdk_broker_keeps_missing_volume_split_as_none(monkeypatch: object) -> N
     assert candles[0].volume_sell is None
 
 
+def test_zero_split_with_nonzero_volume_is_stored_as_none() -> None:
+    # The API sends 0/0 for bars older than 2025-01-03 while volume is non-zero.
+    assert TinkoffSDKBroker._split_volumes(1000, 0, 0) == (None, None)
+
+
+def test_zero_split_on_a_zero_volume_bar_stays_zero() -> None:
+    assert TinkoffSDKBroker._split_volumes(0, 0, 0) == (0, 0)
+
+
+def test_filled_split_is_returned_as_is() -> None:
+    assert TinkoffSDKBroker._split_volumes(1000, 700, 300) == (700, 300)
+
+
 class RecordingSession:
     """Captures the rows handed to the UPSERT statement."""
 

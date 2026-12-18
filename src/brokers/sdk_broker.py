@@ -48,6 +48,11 @@ class TinkoffSDKBroker(AbstractBroker):
             for candle in raw_candles:
                 if not candle.is_complete:   # 🔑 пропускаем незавершённую свечу
                     continue
+                split = self._split_volumes(
+                    candle.volume,
+                    getattr(candle, "volume_buy", None),
+                    getattr(candle, "volume_sell", None),
+                )
                 candles.append(
                     Candle(
                         open_time=candle.time,
@@ -56,8 +61,8 @@ class TinkoffSDKBroker(AbstractBroker):
                         low=float(candle.low.units) + float(candle.low.nano) / 1e9,
                         close=float(candle.close.units) + float(candle.close.nano) / 1e9,
                         volume=candle.volume,
-                        volume_buy=self._optional_int(getattr(candle, "volume_buy", None)),
-                        volume_sell=self._optional_int(getattr(candle, "volume_sell", None)),
+                        volume_buy=split[0],
+                        volume_sell=split[1],
 
                         is_complete=candle.is_complete,      # ✅ Как есть из API
                         candle_source=candle.candle_source   # ✅ int (0, 1, 2)
@@ -77,6 +82,23 @@ class TinkoffSDKBroker(AbstractBroker):
     def _optional_int(value) -> Optional[int]:
         """Volume split fields are optional: None when the API leaves them empty."""
         return None if value is None else int(value)
+
+    @staticmethod
+    def _split_volumes(volume, buy, sell) -> tuple[Optional[int], Optional[int]]:
+        """Split of the bar volume by trade direction, `(volume_buy, volume_sell)`.
+
+        The API sends zeros for bars older than 2025-01-03 (checked on SBER 1h:
+        from 2025-01-03 06:00 UTC the split matches `volume` bar by bar, before
+        that both fields are 0 with a non-zero `volume`). Zeros there mean "not
+        available", so they are stored as NULL instead of a fake zero split.
+        """
+        volume_buy = TinkoffSDKBroker._optional_int(buy)
+        volume_sell = TinkoffSDKBroker._optional_int(sell)
+        if volume_buy is None and volume_sell is None:
+            return None, None
+        if volume and (volume_buy or 0) == 0 and (volume_sell or 0) == 0:
+            return None, None
+        return volume_buy, volume_sell
 
     # ✅ НОВЫЙ ВСПОМОГАТЕЛЬНЫЙ МЕТОД
     @staticmethod
