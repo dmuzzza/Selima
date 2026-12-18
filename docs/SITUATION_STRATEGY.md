@@ -17,17 +17,19 @@
 В `src/visualization/situation_template.html` их нет: в репозиторий модель не переносилась.
 
 **2026-12-18:** payload страницы пересобран кодом репозитория с фильтром аномальных
-баров (ADR-051) на том же диапазоне дат (13.09–21.11.2026); JS-модель не тронута,
-бэкап — `out/situation_patterns_macd.pre_anomaly.html`. MGNT 1h 22.09 06:00,
-17.10 19:00, 18.10 19:00 больше не дают уровней; сделок 290 → 257, net +92 269 →
-+94 808 ₽.
+баров (ADR-051) и причинной склейкой (ADR-052) на том же диапазоне дат
+(13.09–21.11.2026); JS-модель не тронута, бэкапы — `out/situation_patterns_macd.pre_anomaly.html`
+и `out/situation_patterns_macd.pre_causal_merge.html`. MGNT 1h 22.09 06:00,
+17.10 19:00, 18.10 19:00 больше не дают уровней; low 1779 распался на две линии
+(29.10 → пробой 03.11, 05.11 → пробой 20.11). Сделок 290 → 267, net +92 269 →
++92 090 ₽ (после ADR-051 было 257 / +94 808 ₽).
 
 ## 2. Код в репозитории
 
 | Файл | Роль |
 |---|---|
 | `scripts/situation.py` | Генератор снимка: свечи из БД, экстремумы, уровни, паттерны, дожи, сделки → один HTML. Флаги `--tickers`, `--tf`, `--bars`, `--merge-pct`, `--merge-span-bars` (ADR-049), `--sl-pad-bps`, `--trade-bars`, `--no-trades` и др. `DEFAULT_TICKERS = MGNT, T, VTBR, SBER, GAZP`. |
-| `src/visualization/situation.py` | Экстремумы по телам, уровни, пробои (`break_pct` 0.1/0.3/0.5%), склейка уровней ±0.4% и `max_span_bars=150` (`group_levels`, `merge_levels`), `build_slice`; уровни строятся только по торговым барам — выходные и плоские аукционные отброшены (`is_anomalous_bar`, `trading_candles`, ADR-051). |
+| `src/visualization/situation.py` | Экстремумы по телам, уровни, пробои (`break_pct` 0.1/0.3/0.5%), склейка уровней ±0.4% и `max_span_bars=150` (`group_levels`, `merge_levels`), `build_slice`; уровни строятся только по торговым барам — выходные и плоские аукционные отброшены (`is_anomalous_bar`, `trading_candles`, ADR-051); склейка причинная — пробой между точками рвёт группу (`_group_time_ordered`, ADR-052). |
 | `src/visualization/situation_template.html` | Шаблон самодостаточной страницы (Canvas + vanilla JS). |
 | `src/visualization/swings.py` | Экстремумы по телам (пивоты, ZigZag-порог) — ADR-041. |
 | `src/visualization/patterns.py` | Свечные паттерны по ТЗ `out/candlestick_patterns_detection.md` — ADR-045. |
@@ -66,15 +68,16 @@
 
 ## 4. Документация
 
-- `docs/DECISIONS.md`: ADR-041 … ADR-051.
+- `docs/DECISIONS.md`: ADR-041 … ADR-052.
   - ADR-041 экстремумы по телам; ADR-042 снимок ситуации; ADR-043 зоны;
     ADR-044 дожи; ADR-045 паттерны; ADR-046 зоны выключены и умолчания;
     ADR-047 тестовые TP/SL; ADR-048 аудит паттернов;
     ADR-049 склейка уровней по времени; ADR-050 `volume_buy` / `volume_sell`
     (включая «Догрузка 2026-12-17: что осталось»); ADR-051 аномальные бары
-    (выходные и плоские) не строят уровни.
+    (выходные и плоские) не строят уровни; ADR-052 причинная склейка уровней
+    (пробой между точками рвёт группу).
 - `docs/TASKS.md`: T2-29, T2-30, T2-31, T2-32, T2-33, T2-34, T2-36, T2-37,
-  T2-38, T2-39, T2-41 (done), **T2-40 (todo)**.
+  T2-38, T2-39, T2-41, T2-42 (done), **T2-40 (todo)**.
 - `docs/CHANGELOG.md`: записи по T2-32…T2-39.
 - `docs/ARCHITECTURE.md`: §3 (`src/visualization/*`, `scripts/situation.py`),
   §7 (таблица `market_data`, колонки `volume_buy` / `volume_sell`).

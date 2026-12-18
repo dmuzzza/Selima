@@ -87,8 +87,9 @@ class MergedLevel:
     Two body highs 0.1% apart are the same resistance seen twice: separate lines
     at 2049 and 2051 read as a channel that does not exist. The line sits at the
     average of its points and its crossing is measured against that average,
-    scanning only after the *last* point — a return to the level between the
-    points is not a break.
+    scanning only after the *last* point. A return to the level between the
+    points is not a break, but a decisive crossing there closes the line and the
+    next touch starts a new one (ADR-052).
     """
 
     price: float
@@ -350,13 +351,64 @@ def build_levels(
     return levels
 
 
+def _group_time_ordered(
+    levels: Sequence[Level],
+    *,
+    tolerance_pct: float,
+    max_span_bars: int,
+    candles: Sequence[Candle] | None = None,
+    break_pct: float = 0.1,
+) -> list[list[Level]]:
+    """Same-kind levels grouped in time order, split by band, span and crossing.
+
+    Points are walked oldest first. The price band `(max - min) / mean * 100`
+    and `max_span_bars` work as before. With `candles` a group also ends when
+    the line was crossed decisively between the last point of the group and
+    the next point: a real crossing closes the line and the next touch starts
+    a new one (ADR-052). A return to the level without a crossing keeps the
+    group together.
+    """
+    groups: list[list[Level]] = []
+    for kind in (HIGH, LOW):
+        items = sorted(
+            (level for level in levels if level.extremum.kind == kind),
+            key=lambda level: level.extremum.index,
+        )
+        current: list[Level] = []
+        for item in items:
+            if current:
+                prices = [level.price for level in current] + [item.price]
+                mean = sum(prices) / len(prices)
+                span = (max(prices) - min(prices)) / mean * 100.0 if mean else 0.0
+                too_wide = span > tolerance_pct
+                too_long = item.extremum.index - current[0].extremum.index > max_span_bars
+                crossed = False
+                if not too_wide and not too_long and candles is not None:
+                    price = sum(level.price for level in current) / len(current)
+                    found = _find_break(
+                        candles,
+                        start_index=current[-1].extremum.index,
+                        price=price,
+                        is_high=current[0].is_high,
+                        break_pct=break_pct,
+                    )
+                    crossed = found is not None and found[0] <= item.extremum.index
+                if too_wide or too_long or crossed:
+                    groups.append(current)
+                    current = []
+            current.append(item)
+        if current:
+            groups.append(current)
+    return groups
+
+
 def group_levels(
     levels: Sequence[Level],
     *,
     tolerance_pct: float = 0.4,
     max_span_bars: int = 150,
 ) -> list[list[Level]]:
-    """Group same-kind levels whose prices sit inside one `tolerance_pct` band.
+    """Group same-kind levels in time order inside one `tolerance_pct` band.
 
     The band is measured as `(max - min) / mean * 100` over the group, so a long
     chain of near prices cannot drift wider than the tolerance. Highs and lows
@@ -368,35 +420,16 @@ def group_levels(
     the price band alone merged touches a year apart — GAZP 1d high 130.89 on
     30.08.2024 and 130.53 on 18.12.2025 became one line that ran 462 bars and
     was crossed 51 times, which is a coincidence of prices, not a level.
+
+    Without candles a crossing cannot be checked; `merge_levels` does it.
     """
     if tolerance_pct < 0:
         raise ValueError(f"tolerance_pct must be >= 0, got {tolerance_pct}")
     if max_span_bars < 0:
         raise ValueError(f"max_span_bars must be >= 0, got {max_span_bars}")
-
-    groups: list[list[Level]] = []
-    for kind in (HIGH, LOW):
-        items = sorted(
-            (level for level in levels if level.extremum.kind == kind),
-            key=lambda level: level.price,
-        )
-        current: list[Level] = []
-        for item in items:
-            if current:
-                prices = [level.price for level in current] + [item.price]
-                mean = sum(prices) / len(prices)
-                span = (max(prices) - min(prices)) / mean * 100.0 if mean else 0.0
-                too_wide = span > tolerance_pct
-                # Items are sorted by price, not by time: compare the ends.
-                indexes = [level.extremum.index for level in current] + [item.extremum.index]
-                too_long = max(indexes) - min(indexes) > max_span_bars
-                if too_wide or too_long:
-                    groups.append(current)
-                    current = []
-            current.append(item)
-        if current:
-            groups.append(current)
-    return groups
+    return _group_time_ordered(
+        levels, tolerance_pct=tolerance_pct, max_span_bars=max_span_bars
+    )
 
 
 def merge_levels(
@@ -411,10 +444,18 @@ def merge_levels(
 
     A single-member group reproduces its `Level` exactly: same price, same
     crossing. The result is sorted by the left end of the line.
+
+    A decisive crossing between two points closes the line: the group is split
+    there and the next touch starts a new line (ADR-052). The crossing of a
+    line is measured against the group's average price from its last point.
     """
     merged: list[MergedLevel] = []
-    for group in group_levels(
-        levels, tolerance_pct=tolerance_pct, max_span_bars=max_span_bars
+    for group in _group_time_ordered(
+        levels,
+        tolerance_pct=tolerance_pct,
+        max_span_bars=max_span_bars,
+        candles=candles,
+        break_pct=break_pct,
     ):
         members = tuple(sorted((level.extremum for level in group), key=lambda item: item.index))
         price = sum(item.price for item in members) / len(members)

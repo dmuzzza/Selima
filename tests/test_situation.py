@@ -62,6 +62,17 @@ def bullish(index: int, close: float) -> Candle:
     )
 
 
+def bearish(index: int, close: float) -> Candle:
+    return Candle(
+        open_time=START + timedelta(hours=index),
+        open=close * 1.01,
+        high=close * 1.01,
+        low=close,
+        close=close,
+        volume=1,
+    )
+
+
 def body_bar(index: int, price: float, *, source: int | None = 1) -> Candle:
     """A weekday bar whose body is exactly `price` (high/low slightly wider)."""
     return Candle(
@@ -150,24 +161,54 @@ def test_zero_tolerance_merges_only_equal_prices():
 
 def test_break_is_measured_from_the_last_point_of_the_group():
     candles = flat(20)
-    candles[5] = bullish(5, 2052.0)  # between the points: a return, not a break
     candles[12] = bullish(12, 2060.0)  # after the last point: the real break
     levels = [Level(extremum=extremum(0, 2049.0)), Level(extremum=extremum(10, 2051.0))]
 
     merged = merge_levels(candles, levels, tolerance_pct=0.25, break_pct=0.1)
 
+    assert len(merged) == 1
     assert merged[0].price == 2050.0
     assert merged[0].break_index == 12
     assert merged[0].break_price == 2060.0
 
 
-def test_a_crossing_between_the_points_does_not_break_the_line():
+def test_a_crossing_between_the_points_closes_the_line_and_starts_a_new_one():
+    # MGNT 1h low 1779: the first point (29.10 18:00) is crossed on 03.11,
+    # the second point (05.11 07:00) is a new line, not a continuation.
+    candles = flat(30)
+    candles[5] = bearish(5, 1970.0)  # crossing of the 2049 line between points
+    candles[20] = bearish(20, 1960.0)  # crossing of the new 2051 line
+    levels = [
+        Level(extremum=extremum(0, 2049.0, LOW)),
+        Level(extremum=extremum(10, 2051.0, LOW)),
+    ]
+
+    merged = merge_levels(candles, levels, tolerance_pct=0.25, break_pct=0.1)
+
+    assert len(merged) == 2
+    assert merged[0].price == 2049.0
+    assert merged[0].break_index == 5
+    assert merged[1].price == 2051.0
+    assert merged[1].start_index == 10
+    assert merged[1].break_index == 20
+
+
+def test_a_return_between_the_points_without_a_crossing_keeps_the_group():
     candles = flat(20)
-    candles[5] = bullish(5, 2100.0)
+    candles[5] = Candle(
+        open_time=START + timedelta(hours=5),
+        open=2052.0,
+        high=2052.0,
+        low=2048.0,
+        close=2048.0,  # touches the level from above, closes back below it
+        volume=1,
+    )
     levels = [Level(extremum=extremum(0, 2049.0)), Level(extremum=extremum(10, 2051.0))]
 
     merged = merge_levels(candles, levels, tolerance_pct=0.25, break_pct=0.1)
 
+    assert len(merged) == 1
+    assert merged[0].price == 2050.0
     assert merged[0].alive
 
 
@@ -235,8 +276,8 @@ def test_points_far_apart_in_time_do_not_merge_even_at_the_same_price():
 
     groups = group_levels(levels, tolerance_pct=0.4, max_span_bars=150)
 
-    # Groups come out sorted by price, one point each.
-    assert [[level.price for level in group] for group in groups] == [[130.53], [130.89]]
+    # Groups come out in time order, one point each.
+    assert [[level.price for level in group] for group in groups] == [[130.89], [130.53]]
 
 
 def test_points_inside_the_span_limit_still_merge():
@@ -248,7 +289,7 @@ def test_points_inside_the_span_limit_still_merge():
     groups = group_levels(levels, tolerance_pct=0.4, max_span_bars=150)
 
     assert len(groups) == 1
-    assert [level.price for level in groups[0]] == [130.53, 130.89]
+    assert [level.price for level in groups[0]] == [130.89, 130.53]
 
 
 def test_negative_span_limit_is_rejected():

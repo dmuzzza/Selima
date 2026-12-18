@@ -221,7 +221,9 @@ p_selima_v8.1/
 │   │   │                                  времени (`max_span_bars`) (ADR-042, ADR-049);
 │   │   │                                  уровни строятся только по торговым барам
 │   │   │                                  (`is_anomalous_bar`, `trading_candles`,
-│   │   │                                  `restore_extrema`, `restore_levels`, ADR-051)
+│   │   │                                  `restore_extrema`, `restore_levels`, ADR-051);
+│   │   │                                  склейка причинная: пробой между точками рвёт
+│   │   │                                  группу (`_group_time_ordered`, ADR-052)
 │   │   ├── situation_template.html    [C] самодостаточная страница снимка: Canvas + vanilla JS,
 │   │   │                                  без CDN; фильтры тикер/ТФ/только живые, зум, список
 │   │   │                                  уровней, EMA 100/200, хоткеи (ADR-042, ADR-043);
