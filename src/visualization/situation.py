@@ -17,10 +17,11 @@ The module is pure: no database, no network, no clock.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 from src.market_data.models import Candle
+from src.visualization.patterns import is_non_trading_bar
 from src.visualization.swings import HIGH, LOW, body_high, body_low
 
 UP = "up"
@@ -135,6 +136,63 @@ def _runs(values: Sequence[float]) -> list[tuple[int, int]]:
     if values:
         runs.append((start, len(values) - 1))
     return runs
+
+
+def is_flat_bar(candle: Candle) -> bool:
+    """A bar with no range at all: `open == high == low == close`.
+
+    The auction bar before the session (06:00 MSK on 1h, 03:00 on 4h) prints
+    one price for the whole hour. Its body is a point, so it wins every body
+    comparison around it and becomes a level nobody traded at (ADR-051).
+    """
+    return candle.open == candle.high == candle.low == candle.close
+
+
+def is_anomalous_bar(candle: Candle) -> bool:
+    """A bar that must not build a level: non-trading or flat.
+
+    A weekend session or a holiday bar (`is_non_trading_bar`) is thin and its
+    prints are noise: MGNT 1h 18.10.2026 19:00 opened 6.3% below the market
+    and closed back, which made a live support 5% under the price. A flat
+    auction bar is the same story with no range at all (ADR-051).
+    """
+    return is_non_trading_bar(candle) or is_flat_bar(candle)
+
+
+def trading_candles(candles: Sequence[Candle]) -> tuple[list[Candle], list[int]]:
+    """The series without anomalous bars and the index of each kept bar.
+
+    Extrema, levels and crossings are built on the compressed series, so an
+    anomalous bar is neither an extremum nor a neighbour in the window nor a
+    crossing. The map restores the original indexes for drawing.
+    """
+    kept: list[Candle] = []
+    index_map: list[int] = []
+    for index, candle in enumerate(candles):
+        if is_anomalous_bar(candle):
+            continue
+        kept.append(candle)
+        index_map.append(index)
+    return kept, index_map
+
+
+def restore_extrema(
+    extrema: Sequence[BodyExtremum], index_map: Sequence[int]
+) -> list[BodyExtremum]:
+    """Map extrema found on the compressed series back to the original bars."""
+    return [replace(item, index=index_map[item.index]) for item in extrema]
+
+
+def restore_levels(
+    levels: Sequence[MergedLevel], index_map: Sequence[int]
+) -> list[MergedLevel]:
+    """Map merged levels back to the original bars, keeping the crossing bar."""
+    restored: list[MergedLevel] = []
+    for level in levels:
+        members = tuple(replace(item, index=index_map[item.index]) for item in level.members)
+        break_index = None if level.break_index is None else index_map[level.break_index]
+        restored.append(replace(level, members=members, break_index=break_index))
+    return sorted(restored, key=lambda item: item.start_index)
 
 
 def find_body_extrema(

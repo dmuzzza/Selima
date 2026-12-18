@@ -44,7 +44,10 @@ from src.visualization.situation import (  # noqa: E402
     build_levels,
     find_body_extrema,
     merge_levels,
+    restore_extrema,
+    restore_levels,
     summarize,
+    trading_candles,
 )
 from src.visualization.trade_plan import (  # noqa: E402
     DEFAULT_MAX_BARS,
@@ -427,26 +430,40 @@ def build_slice(
     sl_pad_bps: float = DEFAULT_SL_PAD_BPS,
     trade_bars: int = DEFAULT_MAX_BARS,
 ) -> dict:
-    """One timeframe: major extrema with lines, minor extrema as dots only."""
-    extrema = find_body_extrema(candles, window=window, min_move_pct=move_pct)
-    raw = build_levels(candles, extrema, break_pct=break_pct)
-    levels = merge_levels(
-        candles,
-        raw,
-        tolerance_pct=merge_pct,
-        break_pct=break_pct,
-        max_span_bars=merge_span_bars,
+    """One timeframe: major extrema with lines, minor extrema as dots only.
+
+    Extrema, levels and crossings are built on the trading series only: a
+    weekend or flat auction bar is neither an extremum nor a neighbour nor a
+    crossing (ADR-051). Indexes are restored to the drawn series afterwards.
+    """
+    trading, index_map = trading_candles(candles)
+    raw_extrema = find_body_extrema(trading, window=window, min_move_pct=move_pct)
+    extrema = restore_extrema(raw_extrema, index_map)
+    raw = build_levels(trading, raw_extrema, break_pct=break_pct)
+    levels = restore_levels(
+        merge_levels(
+            trading,
+            raw,
+            tolerance_pct=merge_pct,
+            break_pct=break_pct,
+            max_span_bars=merge_span_bars,
+        ),
+        index_map,
     )
     summary = summarize(levels)
     summary["bars"] = len(candles)
+    summary["anomalous"] = len(candles) - len(trading)
 
     minor: list[BodyExtremum] = []
     if minor_pct is not None:
-        minor = find_body_extrema(
-            candles,
-            window=MINOR_WINDOW,
-            min_move_pct=minor_pct,
-            scale=MINOR,
+        minor = restore_extrema(
+            find_body_extrema(
+                trading,
+                window=MINOR_WINDOW,
+                min_move_pct=minor_pct,
+                scale=MINOR,
+            ),
+            index_map,
         )
     summary["minor"] = len(minor)
 

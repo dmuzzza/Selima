@@ -14,9 +14,15 @@ from src.visualization.situation import (
     BodyExtremum,
     Level,
     build_levels,
+    find_body_extrema,
     group_levels,
+    is_anomalous_bar,
+    is_flat_bar,
     merge_levels,
+    restore_extrema,
+    restore_levels,
     summarize,
+    trading_candles,
 )
 
 START = datetime(2026, 11, 9, 9, 0)
@@ -53,6 +59,19 @@ def bullish(index: int, close: float) -> Candle:
         low=close * 0.99,
         close=close,
         volume=1,
+    )
+
+
+def body_bar(index: int, price: float, *, source: int | None = 1) -> Candle:
+    """A weekday bar whose body is exactly `price` (high/low slightly wider)."""
+    return Candle(
+        open_time=START + timedelta(hours=index),
+        open=price,
+        high=price * 1.001,
+        low=price * 0.999,
+        close=price,
+        volume=100,
+        candle_source=source,
     )
 
 
@@ -252,3 +271,153 @@ def test_merged_level_reports_its_kind_and_ends():
     assert level.last_index == 6
     assert level.start_time == START
     assert replace(level, price=1.0).price == 1.0
+
+
+def test_flat_auction_bar_is_anomalous():
+    # 06:00 MSK on 1h: one price for the whole hour (ADR-051).
+    flat_bar = Candle(
+        open_time=START,
+        open=1531.5,
+        high=1531.5,
+        low=1531.5,
+        close=1531.5,
+        volume=3000,
+        candle_source=1,
+    )
+
+    assert is_flat_bar(flat_bar)
+    assert is_anomalous_bar(flat_bar)
+
+
+def test_weekend_bar_is_anomalous():
+    saturday = Candle(
+        open_time=datetime(2026, 11, 14, 19, 0),
+        open=1740.0,
+        high=1769.0,
+        low=1740.0,
+        close=1755.0,
+        volume=147,
+        candle_source=1,
+    )
+
+    assert is_anomalous_bar(saturday)
+
+
+def test_non_trading_source_bar_is_anomalous():
+    holiday = Candle(
+        open_time=START,
+        open=100.0,
+        high=101.0,
+        low=99.0,
+        close=100.5,
+        volume=10,
+        candle_source=2,
+    )
+
+    assert is_anomalous_bar(holiday)
+
+
+def test_normal_weekday_bar_is_not_anomalous():
+    assert not is_anomalous_bar(body_bar(0, 100.0))
+
+
+def test_flat_auction_bar_does_not_become_a_body_low():
+    candles: list[Candle] = []
+    for index in range(40):
+        if index < 20:
+            price = 100.0 - 0.5 * index
+        elif index == 20:
+            # Flat auction bar far below the market: the MGNT 1h 22.09 06:00 case.
+            candles.append(
+                Candle(
+                    open_time=START + timedelta(hours=index),
+                    open=80.0,
+                    high=80.0,
+                    low=80.0,
+                    close=80.0,
+                    volume=3000,
+                    candle_source=1,
+                )
+            )
+            continue
+        else:
+            price = 90.5 + 0.5 * (index - 20)
+        candles.append(body_bar(index, price))
+
+    full = find_body_extrema(candles, window=5, min_move_pct=0.8)
+    trading, _ = trading_candles(candles)
+    clean = find_body_extrema(trading, window=5, min_move_pct=0.8)
+
+    assert 80.0 in [item.price for item in full if not item.is_high]
+    assert 80.0 not in [item.price for item in clean if not item.is_high]
+    assert min(item.price for item in clean if not item.is_high) == 90.5
+
+
+def test_weekend_bar_does_not_break_a_level():
+    candles: list[Candle] = [body_bar(index, 100.0) for index in range(20)]
+    # A weekend spike far above the level: MGNT 1h 18.10.2026 19:00, inverted.
+    candles[15] = Candle(
+        open_time=datetime(2026, 11, 14, 19, 0),
+        open=100.0,
+        high=120.0,
+        low=100.0,
+        close=120.0,
+        volume=147,
+        candle_source=1,
+    )
+    root = extremum(5, 100.0)
+
+    full = build_levels(candles, [root], break_pct=0.1)
+    trading, _ = trading_candles(candles)
+    clean = build_levels(trading, [root], break_pct=0.1)
+
+    assert full[0].break_index == 15
+    assert clean[0].alive
+
+
+def test_restored_indexes_point_to_the_original_bars():
+    candles: list[Candle] = []
+    for index in range(30):
+        if index <= 9:
+            price = 100.0 + index
+        elif index <= 19:
+            price = 110.0 - (index - 9)
+        else:
+            price = 100.0 + (index - 19) * 2
+        candles.append(body_bar(index, price))
+    # Index 5 is a weekend bar, index 12 is a flat auction bar.
+    candles[5] = replace(candles[5], open_time=datetime(2026, 11, 14, 12, 0))
+    candles[12] = Candle(
+        open_time=candles[12].open_time,
+        open=107.0,
+        high=107.0,
+        low=107.0,
+        close=107.0,
+        volume=10,
+        candle_source=1,
+    )
+    candles[25] = bullish(25, 112.0)
+
+    trading, index_map = trading_candles(candles)
+    raw_extrema = find_body_extrema(trading, window=5, min_move_pct=0.5)
+    extrema = restore_extrema(raw_extrema, index_map)
+    merged = merge_levels(
+        trading,
+        build_levels(trading, raw_extrema, break_pct=0.1),
+        tolerance_pct=0.4,
+        break_pct=0.1,
+    )
+    levels = restore_levels(merged, index_map)
+
+    assert index_map == [i for i in range(30) if i not in (5, 12)]
+    # Bodies 9 and 10 are equal (109): a flat top is one extremum (ADR-042).
+    assert [(item.index, item.price) for item in extrema] == [(9, 109.0), (19, 100.0)]
+    assert len(levels) == 2
+    high = next(item for item in levels if item.is_high)
+    low = next(item for item in levels if not item.is_high)
+    assert high.start_index == 9
+    assert high.break_index == 25
+    assert high.break_price == 112.0
+    assert not is_anomalous_bar(candles[high.break_index])
+    assert low.start_index == 19
+    assert low.alive
