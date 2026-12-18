@@ -21,7 +21,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 
 from src.market_data.models import Candle
-from src.visualization.patterns import is_non_trading_bar
+from src.visualization.patterns import SATURDAY
 from src.visualization.swings import HIGH, LOW, body_high, body_low
 
 UP = "up"
@@ -150,14 +150,20 @@ def is_flat_bar(candle: Candle) -> bool:
 
 
 def is_anomalous_bar(candle: Candle) -> bool:
-    """A bar that must not build a level: non-trading or flat.
+    """A bar that must not build a level: a weekend session or a flat auction bar.
 
-    A weekend session or a holiday bar (`is_non_trading_bar`) is thin and its
-    prints are noise: MGNT 1h 18.10.2026 19:00 opened 6.3% below the market
-    and closed back, which made a live support 5% under the price. A flat
-    auction bar is the same story with no range at all (ADR-051).
+    A weekend session is thin and its prints are noise: MGNT 1h 18.10.2026
+    19:00 opened 6.3% below the market and closed back, which made a live
+    support 5% under the price. A flat auction bar is the same story with no
+    range at all (ADR-051). Candles are stored in MSK, so the weekday is the
+    exchange weekday.
+
+    `candle_source == 2` is deliberately not checked: on a weekday it marks the
+    dealer session of a holiday (04.11.2026 03:00-09:00 and 19:00-23:00 MSK),
+    which trades with a real volume. MGNT 1h 04.11 23:00 low 1761.0 is a touch
+    of the 1759.5 / 1760.5 support, not noise (ADR-053).
     """
-    return is_non_trading_bar(candle) or is_flat_bar(candle)
+    return candle.open_time.weekday() >= SATURDAY or is_flat_bar(candle)
 
 
 def trading_candles(candles: Sequence[Candle]) -> tuple[list[Candle], list[int]]:
@@ -351,6 +357,12 @@ def build_levels(
     return levels
 
 
+def _band_span(prices: Sequence[float]) -> float:
+    """Width of a price band as a percent of its mean: `(max - min) / mean * 100`."""
+    mean = sum(prices) / len(prices)
+    return (max(prices) - min(prices)) / mean * 100.0 if mean else 0.0
+
+
 def _group_time_ordered(
     levels: Sequence[Level],
     *,
@@ -359,47 +371,61 @@ def _group_time_ordered(
     candles: Sequence[Candle] | None = None,
     break_pct: float = 0.1,
 ) -> list[list[Level]]:
-    """Same-kind levels grouped in time order, split by band, span and crossing.
+    """Same-kind levels grouped by price band, then split by time and crossing.
 
-    Points are walked oldest first. The price band `(max - min) / mean * 100`
-    and `max_span_bars` work as before. With `candles` a group also ends when
-    the line was crossed decisively between the last point of the group and
-    the next point: a real crossing closes the line and the next touch starts
-    a new one (ADR-052). A return to the level without a crossing keeps the
-    group together.
+    Points are first collected into one price band `(max - min) / mean * 100 <=
+    tolerance_pct`. Inside a band they are walked oldest first: the group ends
+    when a point sits more than `max_span_bars` bars after the group's first
+    point, or when the line was crossed decisively between the last point of
+    the group and the next point (ADR-052). A return to the level without a
+    crossing keeps the group together.
+
+    The band is checked before time, so a near point of another band no longer
+    breaks the chain: MGNT 1h low 1759.5 (27.10 09:00) and 1760.5 (03.11 13:00)
+    are 0.06% and 137 bars apart, but a 1779 low in between split them when
+    points were walked strictly by time (ADR-053).
     """
     groups: list[list[Level]] = []
     for kind in (HIGH, LOW):
         items = sorted(
             (level for level in levels if level.extremum.kind == kind),
-            key=lambda level: level.extremum.index,
+            key=lambda level: (level.price, level.extremum.index),
         )
-        current: list[Level] = []
+        bands: list[list[Level]] = []
+        band: list[Level] = []
         for item in items:
+            if band and _band_span([level.price for level in band] + [item.price]) > tolerance_pct:
+                bands.append(band)
+                band = []
+            band.append(item)
+        if band:
+            bands.append(band)
+        for members in bands:
+            ordered = sorted(members, key=lambda level: level.extremum.index)
+            current: list[Level] = []
+            for item in ordered:
+                if current:
+                    prices = [level.price for level in current] + [item.price]
+                    too_wide = _band_span(prices) > tolerance_pct
+                    too_long = item.extremum.index - current[0].extremum.index > max_span_bars
+                    crossed = False
+                    if not too_wide and not too_long and candles is not None:
+                        price = sum(level.price for level in current) / len(current)
+                        found = _find_break(
+                            candles,
+                            start_index=current[-1].extremum.index,
+                            price=price,
+                            is_high=current[0].is_high,
+                            break_pct=break_pct,
+                        )
+                        crossed = found is not None and found[0] <= item.extremum.index
+                    if too_wide or too_long or crossed:
+                        groups.append(current)
+                        current = []
+                current.append(item)
             if current:
-                prices = [level.price for level in current] + [item.price]
-                mean = sum(prices) / len(prices)
-                span = (max(prices) - min(prices)) / mean * 100.0 if mean else 0.0
-                too_wide = span > tolerance_pct
-                too_long = item.extremum.index - current[0].extremum.index > max_span_bars
-                crossed = False
-                if not too_wide and not too_long and candles is not None:
-                    price = sum(level.price for level in current) / len(current)
-                    found = _find_break(
-                        candles,
-                        start_index=current[-1].extremum.index,
-                        price=price,
-                        is_high=current[0].is_high,
-                        break_pct=break_pct,
-                    )
-                    crossed = found is not None and found[0] <= item.extremum.index
-                if too_wide or too_long or crossed:
-                    groups.append(current)
-                    current = []
-            current.append(item)
-        if current:
-            groups.append(current)
-    return groups
+                groups.append(current)
+    return sorted(groups, key=lambda group: min(level.extremum.index for level in group))
 
 
 def group_levels(

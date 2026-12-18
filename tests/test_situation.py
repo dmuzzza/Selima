@@ -280,6 +280,24 @@ def test_points_far_apart_in_time_do_not_merge_even_at_the_same_price():
     assert [[level.price for level in group] for group in groups] == [[130.89], [130.53]]
 
 
+def test_a_point_of_another_band_does_not_split_the_group():
+    # MGNT 1h: low 1759.5 (27.10 09:00) and 1760.5 (03.11 13:00) are 0.06%
+    # and 137 bars apart, but a 1779 low in between split them while points
+    # were walked strictly by time (ADR-053).
+    levels = [
+        Level(extremum=extremum(0, 1759.5, LOW)),
+        Level(extremum=extremum(60, 1779.0, LOW)),
+        Level(extremum=extremum(137, 1760.5, LOW)),
+    ]
+
+    groups = group_levels(levels, tolerance_pct=0.4, max_span_bars=150)
+
+    assert [[level.price for level in group] for group in groups] == [
+        [1759.5, 1760.5],
+        [1779.0],
+    ]
+
+
 def test_points_inside_the_span_limit_still_merge():
     levels = [
         Level(extremum=extremum(0, 130.89)),
@@ -344,18 +362,20 @@ def test_weekend_bar_is_anomalous():
     assert is_anomalous_bar(saturday)
 
 
-def test_non_trading_source_bar_is_anomalous():
+def test_holiday_dealer_session_bar_is_not_anomalous():
+    # 04.11.2026 is a weekday holiday: `candle_source == 2` marks the dealer
+    # session, which trades with a real volume (ADR-053).
     holiday = Candle(
         open_time=START,
         open=100.0,
         high=101.0,
         low=99.0,
         close=100.5,
-        volume=10,
+        volume=1497,
         candle_source=2,
     )
 
-    assert is_anomalous_bar(holiday)
+    assert not is_anomalous_bar(holiday)
 
 
 def test_normal_weekday_bar_is_not_anomalous():
