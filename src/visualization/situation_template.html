@@ -155,6 +155,7 @@
   .legend .sw.low { background: var(--sup); }
   .legend .sw.broken { background: repeating-linear-gradient(90deg, var(--broken) 0 4px, transparent 4px 7px); }
   .legend .sw.ema100 { background: #2f80ed; height: 3px; }
+  .legend .sw.ema150 { background: #f5a623; height: 3px; }
   .legend .sw.ema200 { background: #ff3b30; height: 4px; }
   .legend .sw.zone {
     height: 8px; border-radius: 2px;
@@ -281,6 +282,7 @@
     <label class="check" id="pattern-filter-toggle"><input type="checkbox" id="pattern-filter-on" checked> только паттерны</label>
     <label class="check" id="trades-toggle"><input type="checkbox" id="trades-on" checked> TP/SL</label>
     <label class="check"><input type="checkbox" id="ema100-on" checked> EMA 100</label>
+    <label class="check"><input type="checkbox" id="ema150-on" checked> EMA 150</label>
     <label class="check"><input type="checkbox" id="ema200-on" checked> EMA 200</label>
     <label class="check"><input type="checkbox" id="alive-only"> только живые</label>
     <button class="ghost" id="all" title="A">Вся история</button>
@@ -311,6 +313,7 @@
         <i class="sq neutral" style="margin-left:10px"></i>без направления
       </span>
       <span><i class="sw ema100"></i>EMA 100</span>
+      <span><i class="sw ema150"></i>EMA 150</span>
       <span><i class="sw ema200"></i>EMA 200</span>
       <span id="legend-trades" hidden><i class="sq trade"></i>вход → выход (TP/SL)</span>
       <span class="hint" id="params"></span>
@@ -393,6 +396,7 @@
     if (legend) legend.hidden = true;
   }
   const ema100On = document.getElementById("ema100-on");
+  const ema150On = document.getElementById("ema150-on");
   const ema200On = document.getElementById("ema200-on");
   const levelsBox = document.getElementById("levels");
   const statsBox = document.getElementById("stats");
@@ -412,6 +416,7 @@
     cross: "rgba(255,255,255,.28)",
     minor: "#ffffff",
     ema100: "#2f80ed",
+    ema150: "#f5a623",
     ema200: "#ff3b30",
     /* Zones are switched off (ADR-046).
     zone: "rgba(106,169,255,.55)",
@@ -452,6 +457,7 @@
     tradesOn: TRADES_ON,
     side: "levels",
     ema100: true,
+    ema150: true,
     ema200: true,
     view: null,
     hover: null,
@@ -580,9 +586,10 @@
   }
 
   /* ---------- EMA overlays ---------- */
-  const EMA_PERIODS = [100, 200];
+  const EMA_PERIODS = [100, 150, 200];
   const EMA_STYLE = {
     100: { color: COLORS.ema100, width: 1.4 },
+    150: { color: COLORS.ema150, width: 2.0 },
     200: { color: COLORS.ema200, width: 2.6 },
   };
 
@@ -712,6 +719,7 @@
     /* EMA overlays sit above candles, below the levels: a level is the point
        of the page and must stay readable through the averages. */
     drawEma(s, L, a, b, lo, hi, 100);
+    drawEma(s, L, a, b, lo, hi, 150);
     drawEma(s, L, a, b, lo, hi, 200);
 
     /* candlestick patterns: a white outline around every bar of a formation.
@@ -1333,6 +1341,11 @@
 
   ema100On.addEventListener("change", () => {
     state.ema100 = ema100On.checked;
+    draw();
+  });
+
+  ema150On.addEventListener("change", () => {
+    state.ema150 = ema150On.checked;
     draw();
   });
 

@@ -94,7 +94,7 @@ MINOR_WINDOW = 5
 DEFAULT_MINOR_THRESHOLDS = {"1h": 0.4, "4h": 0.6, "1d": 1.2}
 FALLBACK_MINOR_THRESHOLD = 0.6
 #: EMA periods drawn on the chart, toggleable in the page.
-EMA_PERIODS = (100, 200)
+EMA_PERIODS = (100, 150, 200)
 # Consolidation zones are switched off (ADR-046); constants kept with the code.
 #: Consolidation zones (ADR-043). A band of one kind tested from both sides.
 # ZONE_MAX_WIDTH = 7.0

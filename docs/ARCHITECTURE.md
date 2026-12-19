@@ -229,9 +229,9 @@ p_selima_v8.1/
 │   │   │                                  группу (`_group_time_ordered`, ADR-052, ADR-053)
 │   │   ├── situation_template.html    [C] самодостаточная страница снимка: Canvas + vanilla JS,
 │   │   │                                  без CDN; фильтры тикер/ТФ/только живые, зум, список
-│   │   │                                  уровней, EMA 100/200, хоткеи (ADR-042, ADR-043);
+│   │   │                                  уровней, EMA 100/150/200, хоткеи (ADR-042, ADR-043);
 │   │   │                                  слой зон отключён (ADR-046), по умолчанию включены
-│   │   │                                  «паттерны», «только паттерны», «TP/SL» и EMA 100/200
+│   │   │                                  «паттерны», «только паттерны», «TP/SL» и EMA 100/150/200
 │   │   ├── zones.py                   [C] зоны консолидации: пара экстремумов по телам,
 │   │   │                                  касания с балансом, конец — уверенный пробой;
 │   │   │                                  `find_zones`, `dedupe`, `prune`, `select_zones` (ADR-043);
@@ -263,7 +263,7 @@ p_selima_v8.1/
 │   │   │                                  сортировка таблиц по клику; без CDN (ADR-048)
 │   │   └── adaptive_ma.py             [C] `sma()` + `ema()` + `deadband_ma()`: MA с мёртвой
 │   │                                      зоной, режимы pairwise / cumulative, причинный
-│   │                                      фильтр (ADR-040); `ema()` — EMA 100/200 снимка
+│   │                                      фильтр (ADR-040); `ema()` — EMA 100/150/200 снимка
 │   └── utils/
 │       ├── crypto.py                  [C] Fernet: encrypt/decrypt/hash account_id
 │       └── masking.py                 [C] mask_account_id() для логов
