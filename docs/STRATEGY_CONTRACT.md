@@ -204,8 +204,14 @@ class ExitPolicy(Protocol):
 `PercentExitPolicy` читается из `config/tp_sl.json` (`version` + `sha256`, ADR-019).
 Стратегия может переопределить политику, если выход не процентный (по уровню, ATR),
 но **не реализует сам цикл симуляции**. Непроцентный выход описывается как
+
 `BarExitRule` (`src/backtest/exit_rules.py`) и подключается режимом `by_rule` в
 `config/tp_sl.json`: `exit_rule=None` в движке сохраняет прежний путь TP/SL.
+
+Правила на 2026-12-19: `time_stop` (H2a, ADR-038) и `level_stop_tp`
+(горизонтальные уровни, ADR-054) — стоп на пробитом уровне из `Signal.metadata`,
+TP по ТФ от цены входа с обрезкой встречным уровнем, SL побеждает TP в одной
+свече. Числа правила живут в `config/level_breakout.json`, а не в `tp_sl.json`.
 
 Что переезжает в базу/движок:
 

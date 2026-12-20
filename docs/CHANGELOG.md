@@ -7,6 +7,44 @@
 
 ### Added
 
+- **AST-префильтр look-ahead (ADR-055).** `src/backtest/lookahead_ast.py` — дешёвый
+  статический скан исходников стратегии до рантайм-аудита: `shift(-1)` /
+  `shift(periods=-n)` (future bar в текущий), `rolling/expanding/ewm(center=True)`
+  (окно захватывает будущие бары), `bars[i + 1]` и `bars[1 + i]` (чтение следующего
+  бара в цикле), `max/min/sum/sorted` по всему ряду или по генератору по ряду.
+  Находки — предупреждения с severity `high` / `medium` / `low`, код возврата не
+  меняют: префильтр не доказательство, а указатель на строки для ручной проверки.
+  `scripts/check_strategy.py` печатает `static <strategy>: N finding(s)` (флаг
+  `--no-static` отключает). `tests/test_lookahead_ast.py` (18 тестов: каждое правило
+  срабатывает на паттерне и молчит на честном коде; пакет `level_breakout` — 0 high).
+
+- **Инструменты причинности сигналов (ADR-055).** `src/backtest/causality.py` —
+  префикс-инвариант (`detect_signals(candles[:k])` против сигналов полного ряда),
+  причинность исполнения (вход на `open` следующего бара, выход не раньше входа,
+  время выхода — `open` или `close` бара выхода) и паритет live/backtest
+  (`check_last_signal(prefix)` против `detect_signals(prefix)`). Модуль чистый: без
+  БД, часов и файлов. `scripts/check_strategy.py` — то же на реальных свечах из
+  PostgreSQL: `--strategy`, `--tf`, `--tickers`, `--bars`, `--prefixes`, `--parity`,
+  `--limit`; код возврата 1 при нарушениях. Канарейки: `tests/test_causality.py`
+  (сигнал по `close` следующего бара, по объёму бара входа, по глобальному максимуму,
+  сигнал на баре за пределами префикса) и `tests/test_check_strategy.py`
+  (сэмплирование длин префиксов, три проверки среза).
+
+- **Стратегия горизонтальных уровней перенесена в репозиторий (ADR-054).** Модель жила
+  только в `out/` в трёх расходящихся реализациях; перенесена строгая причинная версия:
+  `src/backtest/level_breakout.py` (`LevelRules`, `CausalLevel`, `build_causal_levels`),
+  пакет `src/strategies/level_breakout/` (`code="level_breakout"`), параметры — в
+  `config/level_breakout.json` (один источник для снимка и стратегии). Уровень собирается
+  по барам: экстремум виден с `member + window`, цена — среднее подтверждённых участников,
+  пробой ищется строго после подтверждения; префикс-инвариант закреплён тестом. Встречный
+  уровень учитывается, только если подтверждён до бара сигнала (`confirm <= break_index`)
+  и не пробит раньше; фильтры считаются от `close` пробойного бара, а не от `open` бара
+  входа (тот в момент сигнала неизвестен). Выходы — `by_rule` (`LevelStopTakeRule`):
+  стоп `уровень ∓ level · stop_bps`, TP по ТФ от цены входа с обрезкой встречным уровнем,
+  SL побеждает TP в одной свече, гэп исполняется по `open`. `config/tp_sl.json` v3:
+  блок `level_breakout` (`level_stop_tp` для 1h/4h/1d). Live запрещён кодом. Прогонов,
+  вердикта и `model_revision` нет: модель сырая. `tests/test_level_breakout.py` (24 теста).
+
 - **EMA 150 на снимке ситуации.** `EMA_PERIODS` в `scripts/situation.py` — `(100, 150, 200)`;
   `src/visualization/situation_template.html` — третья линия (янтарная, `#f5a623`), чекбокс
   `ema150-on`, легенда, `EMA_STYLE`; на рабочей странице `out/situation_levels.html`

@@ -163,6 +163,91 @@ class TimeStopExitRule:
         }
 
 
+@dataclass(frozen=True)
+class LevelStopTakeRule:
+    """Stop at the broken level, take profit by timeframe (ADR-054).
+
+    The stop price and the take profit percentage are known at the signal close
+    and travel in `Signal.metadata`: the stop is `level ∓ level * stop_bps`, the
+    take profit is built from the actual entry price, and a live counter level
+    caps it (`tp_cap`). A percentage pair cannot express a stop that sits at the
+    level, hence the rule.
+
+    SL wins over TP inside one bar (ADR-012); a gap beyond a level fills at the
+    open, not at the level.
+    """
+
+    stop_key: str = "stop_price"
+    tp_key: str = "tp_percent"
+    cap_key: str = "tp_cap"
+    wait_bars_after_exit: int = 0
+
+    def entry_levels(
+        self, entry_price: float, is_long: bool, signal: Signal
+    ) -> tuple[float, float]:
+        metadata = signal.metadata or {}
+        stop = metadata.get(self.stop_key)
+        if stop is None:
+            raise ValueError(
+                f"exit rule needs '{self.stop_key}' in Signal.metadata "
+                f"(signal at {signal.timestamp}); the strategy must set it"
+            )
+        tp_pct = metadata.get(self.tp_key)
+        if tp_pct is None:
+            raise ValueError(
+                f"exit rule needs '{self.tp_key}' in Signal.metadata "
+                f"(signal at {signal.timestamp}); the strategy must set it"
+            )
+        percent = float(tp_pct)
+        take = entry_price * (1 + percent / 100.0) if is_long else entry_price * (1 - percent / 100.0)
+        cap = metadata.get(self.cap_key)
+        if cap is not None:
+            take = min(take, float(cap)) if is_long else max(take, float(cap))
+        return take, float(stop)
+
+    def check(
+        self,
+        trade: Trade,
+        candles: list[Candle],
+        candle_idx: int,
+        bar_duration: timedelta | None = None,
+    ) -> ExitFill | None:
+        bar = candles[candle_idx]
+        is_long = trade.signal_type == "BULLISH"
+        close_time = bar.open_time + bar_duration if bar_duration else bar.open_time
+        if is_long:
+            if bar.open <= trade.sl_level:
+                return ExitFill(bar.open, "SL", "GAP", bar.open_time)
+            if bar.low <= trade.sl_level:
+                return ExitFill(trade.sl_level, "SL", "SL", close_time)
+            if bar.open >= trade.tp_level:
+                return ExitFill(bar.open, "TP", "TP", bar.open_time)
+            if bar.high >= trade.tp_level:
+                return ExitFill(trade.tp_level, "TP", "TP", close_time)
+            return None
+        if bar.open >= trade.sl_level:
+            return ExitFill(bar.open, "SL", "GAP", bar.open_time)
+        if bar.high >= trade.sl_level:
+            return ExitFill(trade.sl_level, "SL", "SL", close_time)
+        if bar.open <= trade.tp_level:
+            return ExitFill(bar.open, "TP", "TP", bar.open_time)
+        if bar.low <= trade.tp_level:
+            return ExitFill(trade.tp_level, "TP", "TP", close_time)
+        return None
+
+    def describe(self) -> dict:
+        return {
+            "rule": "level_stop_tp",
+            "stop": "at the broken level, filled at the next open on a gap",
+            "take_profit": "by timeframe from the entry price, capped by a live counter level",
+            "stop_key": self.stop_key,
+            "tp_key": self.tp_key,
+            "cap_key": self.cap_key,
+            "wait_bars_after_exit": self.wait_bars_after_exit,
+            "same_bar": "SL wins over TP",
+        }
+
+
 def build_exit_rule(spec: dict, *, where: str) -> BarExitRule:
     """Build a rule from its `config/tp_sl.json` block.
 
@@ -170,6 +255,11 @@ def build_exit_rule(spec: dict, *, where: str) -> BarExitRule:
         ValueError: unknown rule name or an invalid `hold_bars`.
     """
     kind = spec.get("rule")
+    if kind == "level_stop_tp":
+        return LevelStopTakeRule()
     if kind != "time_stop":
-        raise ValueError(f"{where}: unknown exit rule {kind!r} (expected 'time_stop')")
+        raise ValueError(
+            f"{where}: unknown exit rule {kind!r} "
+            "(expected 'time_stop' or 'level_stop_tp')"
+        )
     return TimeStopExitRule(hold_bars=int(spec.get("hold_bars", 3)))

@@ -1,0 +1,50 @@
+{
+  "version": "1",
+  "description": "Horizontal level breakout strategy: one source of parameters for the snapshot generator and the strategy (ADR-054). The model is raw and changes often: numbers live here until the first engine run, then TP/SL move to the by_rule block of config/tp_sl.json.",
+  "strategy": "level_breakout",
+  "levels": {
+    "window": 15,
+    "merge_tolerance_pct": 0.4,
+    "max_span_bars": 150,
+    "confirm_offset_bars": 15,
+    "timeframes": {
+      "1h": {
+        "min_move_pct": 0.8,
+        "break_pct": 0.1
+      },
+      "4h": {
+        "min_move_pct": 1.5,
+        "break_pct": 0.3
+      },
+      "1d": {
+        "min_move_pct": 2.5,
+        "break_pct": 0.5
+      }
+    },
+    "anomalous_bars": {
+      "weekend_weekday_min": 5,
+      "flat_bar_excluded": true
+    }
+  },
+  "exits": {
+    "stop_bps": 10.0,
+    "stop_base": "level_price",
+    "tp_multiplier": 1.0,
+    "tp_percent_by_timeframe": {
+      "1h": 1.5,
+      "4h": 2.5,
+      "1d": 4.0
+    }
+  },
+  "filters": {
+    "gap_max_pct": 1.0,
+    "counter_level_pct": 0.5,
+    "counter_level_cap_tp": true,
+    "counter_level_requires_confirm": true
+  },
+  "position": {
+    "initial_balance": 100000.0,
+    "position_size_percent": 100.0,
+    "allow_short": true
+  }
+}

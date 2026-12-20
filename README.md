@@ -118,7 +118,7 @@ p_selima_v8.1/
 ├── scheduler_notifier.py    # только сигналы + уведомления в VK
 ├── app_dashboard.py         # legacy-дашборд-монолит (~1800 строк)
 ├── dashboard/               # актуальный дашборд (пакет)
-├── config/                  # instruments.json, costs.json, tp_sl.json, dividends.json, комиссии, лимиты
+├── config/                  # instruments.json, costs.json, tp_sl.json, level_breakout.json, dividends.json, комиссии, лимиты
 ├── src/                     # ядро: brokers, market_data, strategies, trading, ...
 ├── out/                     # HTML-графики для ручных гипотез (scripts/chart.py, в .gitignore)
 ├── migrations/              # ручные миграции (SQLite legacy + PostgreSQL signal_key, volume_buy_sell)
@@ -173,6 +173,7 @@ p_selima_v8.1/
 | Мультиинструмент: одно правило на 20 бумагах (Markdown + CSV + JSON) | `uv run python scripts/portfolio_run.py --tag t2-20` |
 | Единый вердикт: гейты по пулу, holdout, издержкам, плато, null-тесту (Markdown + JSON) | `uv run python scripts/verdict.py --tag t2-21 --n-trials 12` |
 | Журнал гипотез: бюджет 20 идей на квартал, `grid_cells` — для screening; хеш-цепочка против перезаписи | `journal/hypotheses.jsonl`, пишет `src/backtest/hypothesis_log.py`; дизайн — `docs/EVALUATE_DESIGN.md` |
+| Аудит причинности стратегии: префикс-инвариант, исполнение, паритет live/backtest на реальных свечах | `uv run python scripts/check_strategy.py --strategy level_breakout --tf 4h --tickers SBER,VTBR` (код 1 при нарушениях; `--prefixes 0 --parity 0` — полный перебор) |
 | `evaluate`: идея → вердикт с MDE, поправкой на число попыток из журнала и запечатанным OOS (Markdown + JSON) | `uv run python scripts/evaluate.py --strategy dual_ma_crossover_after_testing --hypothesis "..." --tag my-idea-1` |
 | `evaluate` без записи в журнал и без расхода бюджета (smoke) | добавить `--dry-run`; отчёт помечен `NOT RECORDED` |
 | Предварительная проверка мощности событийной идеи: n событий, безусловная σ и MDE без прогона стратегии (Markdown + JSON) | `uv run python scripts/evaluate.py --power-only --hypothesis "H1 pre-ex run-up" --window-sessions 10 --windows 5,15 --tag h1-power`; окно — в будних сессиях, субботние и воскресные бары в счёт окна и σ не входят (ADR-035) |
@@ -228,13 +229,17 @@ entry_time)`, — окно от самого раннего входа до са
 | Тесты | `pytest -q` | все |
 
 `CLEAN_SET` — список файлов/каталогов без legacy-долга (T1-7): сейчас
-`src/backtest/costs.py`, `src/backtest/dividends.py`, `src/backtest/evaluate.py`,
+`src/backtest/causality.py`, `src/backtest/costs.py`, `src/backtest/dividends.py`,
+`src/backtest/lookahead_ast.py`,
+`src/backtest/evaluate.py`,
 `src/backtest/event_study.py`, `src/backtest/exit_policy.py`, `src/backtest/heatmap.py`,
-`src/backtest/hypothesis_log.py`, `src/backtest/null_test.py`, `src/backtest/portfolio.py`,
+`src/backtest/hypothesis_log.py`, `src/backtest/level_breakout.py`,
+`src/backtest/null_test.py`, `src/backtest/portfolio.py`,
 `src/backtest/simulator.py`, `src/backtest/verdict.py`, `src/backtest/walk_forward.py`,
 `src/backtest/weekend.py`, `config/commissions.py`, `src/market_data/preparation.py`,
 `src/strategies/_null_entry`,
-`src/strategies/_template`, `src/strategies/strategy_registry.py`,
+`src/strategies/_template`, `src/strategies/level_breakout`,
+`src/strategies/strategy_registry.py`,
 `src/trading/pending_recovery.py`, `tests`.
 При исправлении legacy-файла путь **добавляется** в набор; удалять пути нельзя.
 

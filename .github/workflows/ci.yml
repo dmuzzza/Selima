@@ -15,6 +15,7 @@ env:
   CLEAN_SET: >-
     config/commissions.py
     src/backtest/anomaly_reversal.py
+    src/backtest/causality.py
     src/backtest/costs.py
     src/backtest/dividends.py
     src/backtest/evaluate.py
@@ -23,6 +24,8 @@ env:
     src/backtest/exit_rules.py
     src/backtest/heatmap.py
     src/backtest/hypothesis_log.py
+    src/backtest/level_breakout.py
+    src/backtest/lookahead_ast.py
     src/backtest/null_test.py
     src/backtest/portfolio.py
     src/backtest/simulator.py
@@ -35,6 +38,7 @@ env:
     src/strategies/_null_entry
     src/strategies/_template
     src/strategies/anomaly_reversal
+    src/strategies/level_breakout
     src/strategies/strategy_registry.py
     src/trading/pending_recovery.py
     src/visualization

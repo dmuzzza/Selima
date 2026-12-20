@@ -81,6 +81,7 @@ p_selima_v8.1/
 │   │                                      reference), `source: api|manual`; version 4 — 569
 │   │                                      платёжных дней по 83 тикерам (ADR-025, ADR-036)
 │   ├── tp_sl.json                     [C] TP/SL по стратегиям + version/sha256; нет ключа — ошибка (ADR-019)
+│   ├── level_breakout.json          [C] параметры модели уровней: окно, пороги, стоп, TP, фильтры (ADR-054)
 │   └── power_universe.json            [C] зафиксированная вселенная событийной идеи: правило,
 │                                          список тикеров, sha256 списка (ADR-033); v2 — 71 тикер
 │                                          после правил (а)-(б), исключения в поле `quality`
@@ -126,6 +127,8 @@ p_selima_v8.1/
 │   │   ├── _null_entry/               [C] случайные детерминированные входы — контроль движка, не торгуется (ADR-020)
 │   │   ├── anomaly_reversal/          [C] H2a: пакет config.py, strategy.py — detect_signals по правилам
 │   │   │                                  ADR-038, выходы через by_rule; live запрещён кодом (T2-28)
+│   │   ├── level_breakout/             [C] пробой горизонтального уровня: config.py, strategy.py —
+│   │   │                                  причинная сборка уровней, выходы через by_rule; live запрещён (ADR-054)
 │   │   └── dual_ma_crossover_after_testing/  [C] пакет: config.py (TP/SL по тикерам), strategy.py
 │   │
 │   ├── sma_crossover/                 [L] КОПИЯ src/strategies/sma_crossover/ (идентична)
@@ -197,6 +200,11 @@ p_selima_v8.1/
 │   │   ├── anomaly_reversal.py        [C] H2a: правила реверсии после аномального часового бара и
 │   │   │                                  счётчики без доходностей: ATR20/медиана до t, часы сессии,
 │   │   │                                  одна сессия, SL по закрытию, σ трёхбарной доходности (ADR-038)
+│   │   ├── level_breakout.py            [C] причинная сборка уровней и пробои:
+│   │   │                                  экстремум виден с member + window, цена — среднее
+│   │   │                                  подтверждённых участников (ADR-054)
+│   │   ├── causality.py               [C] аудит причинности: префикс-инвариант, причинность исполнения, паритет live/backtest (ADR-055)
+│   │   ├── lookahead_ast.py           [C] AST-префильтр look-ahead: shift(-1), center=True, bars[i + 1], max/min по всему ряду (ADR-055)
 │   │   └── backtester.py              [L] отдельный движок бэктеста (не используется стратегиями)
 │   ├── storage/models.py              [L] устаревшая ORM-модель "marketdata"
 │   ├── visualization/
@@ -282,6 +290,11 @@ p_selima_v8.1/
 │   ├── test_anomaly_reversal.py       H2a-правила счёта: допуск сигнала, стоп, окно, отсутствие средних
 │   ├── test_anomaly_reversal_strategy.py  стратегия H2a: сигнал на закрытии t, вход на открытии t+1,
 │   │                                  паритет с счётчиком, запрет live, scheduler не подключает
+│   ├── test_level_breakout.py         стратегия уровней: причинная сборка,
+│   │                                  фильтры, префикс-инвариант, правило level_stop_tp
+│   ├── test_causality.py         аудит причинности: канарейки look-ahead (следующий бар, объём бара входа, глобальный максимум), исполнение, паритет
+│   ├── test_check_strategy.py    scripts/check_strategy.py: сэмплирование префиксов, три проверки среза
+│   ├── test_lookahead_ast.py     AST-префильтр: каждое правило на паттерне и на честном коде, пакет level_breakout — 0 high
 │   ├── test_null_test.py              null-тест: случайные входы, контроль без издержек, вердикты
 │   ├── test_heatmap.py                heatmap: скоринг в bps, все ветки плато, train-изоляция, отчёты
 │   ├── test_hypothesis_log.py         журнал гипотез: append-only, глобальный счётчик, квартальный бюджет
@@ -365,6 +378,9 @@ p_selima_v8.1/
 │                                          --doji-ratio/--no-patterns/--no-pattern-holidays/
 │                                          --sl-pad-bps/--trade-bars/--no-trades,
 │                                          зоны консолидации отключены — ADR-042…ADR-047),
+│                                         check_strategy.py (аудит причинности стратегии на реальных свечах:
+│                                         префикс-инвариант, исполнение, паритет live/backtest;
+│                                         --strategy/--tf/--tickers/--bars/--prefixes/--parity, ADR-055),
 │                                          pattern_audit.py (screening «почему так много стопов»:
 │                                          матрица по индикаторам и формациям, инверсия сигнала,
 │                                          экскурсии в R, сетка ATR-стопов, случайные входы как
@@ -472,6 +488,7 @@ PostgreSQL (`PgLiveTradeRepository` / `PgStopOrderRepository`). SQLite-репо�
 | `BaseStrategy` | `Candle`, `config.commissions`, `exit_policy` | все стратегии, `StrategyFactory` |
 | `TradeSimulator` | `Candle`, `Signal`, `Trade`, `CostModel`, `ExitPolicy` | `BaseStrategy.execute_trades()` |
 | `ExitPolicy` (`exit_policy.py`) | `config/tp_sl.json` | `TradeSimulator`, `BaseStrategy` |
+| `LevelBreakout` (`level_breakout.py`) | `src/visualization/situation.py` (экстремумы, торговые бары), `config/level_breakout.json` | `level_breakout`-стратегия (ADR-054) |
 | `WalkForward` / `Heatmap` (`walk_forward.py`, `heatmap.py`) | runner стратегии, `config/validation.json` | `scripts/walk_forward.py`, `scripts/heatmap.py` |
 | `Portfolio` (`portfolio.py`) | runner стратегии, `config/portfolio.json`, `config/costs.json` | `scripts/portfolio_run.py` |
 | `Dividends` (`dividends.py`) | `config/dividends.json`, `config/validation.json` (секция `dividends`), свечи | `portfolio.py`, `scripts/portfolio_run.py`, `scripts/verdict.py` |
