@@ -345,7 +345,7 @@
 </section>
 
 
-<script>const DATA = __DATA__;</script>
+<script>const DATA = /*__DATA__*/ null;</script>
 <script>
 (() => {
   "use strict";
@@ -367,6 +367,14 @@
   const subtitle = document.getElementById("subtitle");
   const sideCount = document.getElementById("side-count");
   const paramsBox = document.getElementById("params");
+
+  /* Opened as a template (no payload substituted) the page must say so instead
+     of drawing an empty chart. Build the page: python scripts/situation_levels.py */
+  if (!DATA) {
+    empty.textContent = "Это шаблон: соберите страницу — python scripts/situation_levels.py";
+    empty.hidden = false;
+    return;
+  }
 
   const PAD = { l: 10, r: 82, t: 14, b: 26 };
   const COLORS = {

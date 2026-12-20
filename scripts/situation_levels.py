@@ -26,7 +26,7 @@ TEMPLATE_PATH = ROOT / "src" / "visualization" / "situation_levels_template.html
 DATA_PATH = ROOT / "out" / "situation_levels_data.json"
 OUT_PATH = ROOT / "out" / "situation_levels.html"
 
-PLACEHOLDER = "__DATA__"
+PLACEHOLDER = "/*__DATA__*/ null"
 REQUIRED_KEYS = ("order", "meta", "tickers")
 
 

@@ -29,6 +29,14 @@ def test_the_template_holds_the_placeholder_and_the_model() -> None:
     assert "breakoutTrades" in page, "the JS model must stay in the page"
 
 
+def test_the_template_is_valid_javascript_on_its_own() -> None:
+    """Opened directly the page must say it is a template, not draw an empty chart."""
+    page = TEMPLATE_PATH.read_text(encoding="utf-8")
+    assert "const DATA = " + PLACEHOLDER + ";" in page
+    assert "if (!DATA) {" in page
+    assert "scripts/situation_levels.py" in page
+
+
 def test_build_substitutes_the_payload(tmp_path: Path) -> None:
     template = write(tmp_path / "page.html", "<p>const DATA = " + PLACEHOLDER + ";</p>")
     payload = write(tmp_path / "data.json", json.dumps(PAYLOAD))
