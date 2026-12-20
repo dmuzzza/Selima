@@ -236,6 +236,8 @@ p_selima_v8.1/
 │   │   │                                  внутри — по времени; пробой между точками рвёт
 │   │   │                                  группу (`_group_time_ordered`, ADR-052, ADR-053)
 │   │   ├── situation_template.html    [C] самодостаточная страница снимка: Canvas + vanilla JS,
+│   │   ├── situation_levels_template.html  [C] рабочая страница уровней: Canvas + JS-модель breakoutTrades,
+│   │   │                                  плейсхолдер __DATA__; payload в out/ (ADR-056)
 │   │   │                                  без CDN; фильтры тикер/ТФ/только живые, зум, список
 │   │   │                                  уровней, EMA 100/150/200, хоткеи (ADR-042, ADR-043);
 │   │   │                                  слой зон отключён (ADR-046), по умолчанию включены
@@ -294,6 +296,7 @@ p_selima_v8.1/
 │   │                                  фильтры, префикс-инвариант, правило level_stop_tp
 │   ├── test_causality.py         аудит причинности: канарейки look-ahead (следующий бар, объём бара входа, глобальный максимум), исполнение, паритет
 │   ├── test_check_strategy.py    scripts/check_strategy.py: сэмплирование префиксов, три проверки среза
+│   ├── test_situation_levels.py  сборка страницы уровней: подстановка payload, ошибки плейсхолдера/JSON/ключей
 │   ├── test_lookahead_ast.py     AST-префильтр: каждое правило на паттерне и на честном коде, пакет level_breakout — 0 high
 │   ├── test_null_test.py              null-тест: случайные входы, контроль без издержек, вердикты
 │   ├── test_heatmap.py                heatmap: скоринг в bps, все ветки плато, train-изоляция, отчёты
@@ -378,6 +381,8 @@ p_selima_v8.1/
 │                                          --doji-ratio/--no-patterns/--no-pattern-holidays/
 │                                          --sl-pad-bps/--trade-bars/--no-trades,
 │                                          зоны консолидации отключены — ADR-042…ADR-047),
+│                                          situation_levels.py (рабочая страница уровней: шаблон +
+│                                          payload -> out/situation_levels.html; --template/--data/--out, ADR-056),
 │                                         check_strategy.py (аудит причинности стратегии на реальных свечах:
 │                                         префикс-инвариант, исполнение, паритет live/backtest;
 │                                         --strategy/--tf/--tickers/--bars/--prefixes/--parity, ADR-055),

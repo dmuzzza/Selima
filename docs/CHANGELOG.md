@@ -7,6 +7,15 @@
 
 ### Added
 
+- **Рабочая страница уровней разложена на шаблон, payload и сборщик (ADR-056).**
+  `out/situation_levels.html` собирался ad-hoc из `out/`, генератор в репозитории не
+  сохранился. Страница разрезана: шаблон `src/visualization/situation_levels_template.html`
+  (59 КБ: разметка, CSS и JS-модель `breakoutTrades`; вместо данных — плейсхолдер
+  `__DATA__`), payload `out/situation_levels_data.json` (1.9 МБ, `out/` в `.gitignore`),
+  сборщик `scripts/situation_levels.py` (`--template/--data/--out`, валидация JSON и
+  ключей `order`/`meta`/`tickers`). Пересборка воспроизводит снимок байт-в-байт
+  (1 946 649 байт). `tests/test_situation_levels.py` (6 тестов).
+
 - **AST-префильтр look-ahead (ADR-055).** `src/backtest/lookahead_ast.py` — дешёвый
   статический скан исходников стратегии до рантайм-аудита: `shift(-1)` /
   `shift(periods=-n)` (future bar в текущий), `rolling/expanding/ewm(center=True)`

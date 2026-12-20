@@ -1,0 +1,1516 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Снимок ситуации · экстремумы и уровни</title>
+<style>
+  :root {
+    --bg: #0d1017;
+    --panel: #151a23;
+    --panel-2: #1b2130;
+    --line: #252c3a;
+    --text: #e6e9ef;
+    --muted: #8b95a7;
+    --res: #f0656b;
+    --sup: #3fb27f;
+    --accent: #6aa9ff;
+    --broken: #6b7280;
+    --up: #2f9e6b;
+    --down: #d94b53;
+    --radius: 10px;
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.25);
+  }
+  * { box-sizing: border-box; }
+  html { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 13px/1.45 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    display: flex;
+    flex-direction: column;
+    /* `min-height`, not `height`: the page grows with the report table instead
+       of squeezing the chart grid to zero and letting it overlap. */
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+  }
+  button, input { font: inherit; color: inherit; }
+
+  /* ---------- header ---------- */
+  .bar {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 16px;
+    padding: 12px 18px;
+    border-bottom: 1px solid var(--line);
+    background: linear-gradient(180deg, #131822, #10141c);
+    position: sticky;
+    top: 0;
+    z-index: 5;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; min-width: 210px; }
+  .brand .dot {
+    width: 9px; height: 9px; border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 4px rgba(106,169,255,.15);
+    flex: none;
+  }
+  .brand h1 { font-size: 14px; margin: 0; font-weight: 600; letter-spacing: .2px; }
+  .brand p { margin: 1px 0 0; font-size: 11px; color: var(--muted); }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-left: auto; }
+
+  .seg {
+    display: inline-flex;
+    padding: 3px;
+    gap: 2px;
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+  }
+  .seg button {
+    border: 0; background: transparent; color: var(--muted);
+    padding: 5px 11px; border-radius: 6px; cursor: pointer;
+    transition: background .15s, color .15s;
+    font-weight: 500;
+  }
+  .seg button:hover { color: var(--text); background: rgba(255,255,255,.04); }
+  .seg button[aria-pressed="true"] {
+    background: var(--accent); color: #08111f; font-weight: 650;
+  }
+  .seg button:focus-visible, .ghost:focus-visible, .check input:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px;
+  }
+  .check { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); cursor: pointer; user-select: none; }
+  .check[hidden], .side-tabs button[hidden], .legend span[hidden] { display: none !important; }
+  .check input { accent-color: var(--accent); width: 15px; height: 15px; cursor: pointer; }
+  .check:hover { color: var(--text); }
+  .ghost {
+    background: transparent; border: 1px solid var(--line); color: var(--muted);
+    padding: 6px 12px; border-radius: 8px; cursor: pointer; transition: .15s;
+  }
+  .ghost:hover { color: var(--text); border-color: #38405240; background: rgba(255,255,255,.03); }
+
+  /* ---------- stats ---------- */
+  .stats {
+    flex: none;
+    display: flex; flex-wrap: wrap; gap: 8px;
+    padding: 10px 18px 0;
+  }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; border-radius: 999px;
+    background: var(--panel); border: 1px solid var(--line);
+    color: var(--muted); font-size: 12px; white-space: nowrap;
+  }
+  .pill b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .pill.res b { color: var(--res); }
+  .pill.sup b { color: var(--sup); }
+
+  /* ---------- layout ---------- */
+  .layout {
+    /* A fixed height, not one derived from content: the level list on the right
+       is 30-48 rows tall and used to stretch the grid, dragging the chart down.
+       `clamp` keeps the old on-screen size and follows the viewport. */
+    flex: none;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 320px;
+    gap: 12px;
+    padding: 12px 18px 16px;
+    height: clamp(460px, calc(100vh - 250px), 900px);
+  }
+  .chart-wrap {
+    position: relative;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    /* The grid row already has a height: the pane fills it instead of asking
+       for its own minimum. */
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  #chart { flex: 1; width: 100%; min-height: 300px; display: block; cursor: crosshair; }
+  #chart.panning { cursor: grabbing; }
+  .empty {
+    position: absolute; inset: 0; display: grid; place-items: center;
+    color: var(--muted); font-size: 13px; background: rgba(13,16,23,.6);
+  }
+  /* `display: grid` above would beat the user-agent `[hidden] { display: none }`. */
+  .empty[hidden], .tip[hidden] { display: none; }
+  .tip {
+    position: absolute; pointer-events: none; z-index: 3;
+    background: rgba(10,13,19,.96); border: 1px solid var(--line);
+    border-radius: 8px; padding: 8px 10px; min-width: 168px;
+    box-shadow: var(--shadow); font-variant-numeric: tabular-nums;
+    font-size: 12px; line-height: 1.5;
+  }
+  .tip .t { color: var(--muted); margin-bottom: 3px; }
+  .tip .row { display: flex; justify-content: space-between; gap: 14px; }
+  .tip .row span:first-child { color: var(--muted); }
+  .tip .row.pat span:last-child { color: #ffffff; text-align: right; }
+
+  .legend {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 14px;
+    padding: 8px 12px; border-top: 1px solid var(--line);
+    color: var(--muted); font-size: 11.5px; background: #121721;
+  }
+  .legend .sw { width: 14px; height: 3px; border-radius: 2px; display: inline-block; margin-right: 6px; vertical-align: middle; }
+  .legend .sw.high { background: var(--res); }
+  .legend .sw.low { background: var(--sup); }
+  .legend .sw.broken { background: repeating-linear-gradient(90deg, var(--broken) 0 4px, transparent 4px 7px); }
+  .legend .sw.ema100 { background: #2f80ed; height: 3px; }
+  .legend .sw.ema150 { background: #f5a623; height: 3px; }
+  .legend .sw.ema200 { background: #ff3b30; height: 4px; }
+  .legend .dot-minor {
+    width: 6px; height: 6px; border-radius: 50%; display: inline-block;
+    margin-right: 6px; vertical-align: middle;
+    background: #ffffff;
+  }
+  .legend .sw.trade {
+    position: relative;
+    width: 16px; height: 2px; border-radius: 0; background: #ffffff;
+  }
+  .legend .sw.trade::before,
+  .legend .sw.trade::after {
+    content: ""; position: absolute; top: -3px; width: 8px; height: 8px;
+    border-radius: 50%; background: #ffffff;
+    border: 1px solid rgba(8,10,14,.85); box-sizing: border-box;
+  }
+  .legend .sw.trade::before { left: -3px; }
+  .legend .sw.trade::after { right: -3px; }
+  .legend .hint { margin-left: auto; }
+
+  /* ---------- sidebar ---------- */
+  .side {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    display: flex; flex-direction: column; min-height: 0; overflow: hidden;
+  }
+  .side-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 11px 14px; border-bottom: 1px solid var(--line);
+  }
+  .side-head h2 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: .7px; color: var(--muted); }
+  .levels { list-style: none; margin: 0; padding: 6px; overflow-y: auto; flex: 1; }
+  .levels li {
+    display: grid; grid-template-columns: 10px 1fr auto;
+    align-items: center; gap: 9px;
+    padding: 8px 9px; border-radius: 8px; cursor: pointer;
+    border: 1px solid transparent;
+    transition: background .12s, border-color .12s;
+  }
+  .levels li:hover { background: rgba(255,255,255,.035); border-color: var(--line); }
+  .levels li:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .levels .mark { width: 8px; height: 8px; border-radius: 50%; }
+  .levels .mark.high { background: var(--res); }
+  .levels .mark.low { background: var(--sup); }
+  .levels .mark.broken { background: transparent; border: 1.5px solid var(--broken); }
+  .levels .main { min-width: 0; }
+  .levels .price { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .levels .mult {
+    font-style: normal; font-size: 10.5px; font-weight: 600;
+    color: var(--accent); margin-left: 6px;
+    border: 1px solid rgba(106,169,255,.35); background: rgba(106,169,255,.10);
+    border-radius: 999px; padding: 1px 6px;
+  }
+  .levels .when { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .levels .tag { font-size: 10.5px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+  .levels .tag.alive { color: var(--accent); border-color: rgba(106,169,255,.35); background: rgba(106,169,255,.08); }
+  .levels .empty-list { color: var(--muted); padding: 18px 12px; text-align: center; cursor: default; }
+  .side-tabs { display: flex; gap: 4px; }
+  .side-tabs button {
+    font: inherit; font-size: 11.5px; font-weight: 600;
+    color: var(--muted); background: transparent; cursor: pointer;
+    border: 1px solid transparent; border-radius: 7px; padding: 4px 9px;
+  }
+  .side-tabs button[aria-selected="true"] {
+    color: var(--text); background: rgba(255,255,255,.06); border-color: var(--line);
+  }
+  @media (max-width: 980px) {
+    /* One column: the fixed height would squeeze both panes, so let them stack. */
+    .layout { grid-template-columns: minmax(0, 1fr); height: auto; }
+    .side { max-height: 300px; }
+    .chart-wrap { min-height: 380px; }
+  }
+
+  /* ---------- simulation report ---------- */
+  .report {
+    flex: none;
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: var(--radius); box-shadow: var(--shadow);
+    padding: 14px 16px 16px; margin: 0 18px 16px;
+  }
+  .report h2 {
+    margin: 0 0 4px; font-size: 12px; text-transform: uppercase;
+    letter-spacing: .7px; color: var(--muted);
+  }
+  .report .note { margin: 0 0 12px; color: var(--muted); font-size: 11.5px; }
+  .report .totals {
+    display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px;
+  }
+  .report .totals span {
+    border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px;
+    font-size: 11.5px; color: var(--muted);
+  }
+  .report .totals b { color: var(--text); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .report table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .report th, .report td {
+    padding: 6px 8px; text-align: right; border-bottom: 1px solid var(--line);
+    font-variant-numeric: tabular-nums; white-space: nowrap;
+  }
+  .report th {
+    color: var(--muted); font-size: 10.5px; text-transform: uppercase;
+    letter-spacing: .5px; font-weight: 600; cursor: pointer; user-select: none;
+  }
+  .report th:first-child, .report td:first-child,
+  .report th:nth-child(2), .report td:nth-child(2) { text-align: left; }
+  .report tbody tr:hover { background: rgba(255,255,255,.035); }
+  .report tr.total { font-weight: 700; }
+  .report tr.total td { border-top: 1px solid var(--line); border-bottom: none; }
+  .report td.pos { color: #2fbf71; }
+  .report td.neg { color: #e5484d; }
+  .report .scroll { overflow-x: auto; }
+</style>
+</head>
+<body>
+<header class="bar">
+  <div class="brand">
+    <span class="dot"></span>
+    <div>
+      <h1>Снимок ситуации</h1>
+      <p id="subtitle">—</p>
+    </div>
+  </div>
+  <div class="controls">
+    <div class="seg" id="tickers" role="group" aria-label="Тикер"></div>
+    <div class="seg" id="timeframes" role="group" aria-label="Таймфрейм"></div>
+    <label class="check"><input type="checkbox" id="minor-on"> мелкие</label>
+    <label class="check"><input type="checkbox" id="ema100-on" checked> EMA 100</label>
+    <label class="check"><input type="checkbox" id="ema150-on" checked> EMA 150</label>
+    <label class="check"><input type="checkbox" id="ema200-on" checked> EMA 200</label>
+    <label class="check"><input type="checkbox" id="alive-only"> только живые</label>
+    <button class="ghost" id="all" title="A">Вся история</button>
+    <button class="ghost" id="jump-trades" title="T">Сделки</button>
+    <button class="ghost" id="reset" title="R">Сброс вида</button>
+  </div>
+</header>
+
+<div class="stats" id="stats"></div>
+
+<div class="layout">
+  <section class="chart-wrap">
+    <canvas id="chart"></canvas>
+    <div class="tip" id="tip" hidden></div>
+    <div class="empty" id="empty" hidden>Нет свечей для этого среза</div>
+    <div class="legend">
+      <span><i class="sw high"></i>сопротивление</span>
+      <span><i class="sw low"></i>поддержка</span>
+      <span><i class="sw broken"></i>пробит</span>
+      <span><i class="dot-minor"></i>мелкий экстремум</span>
+      <span><i class="sw trade"></i>вход → выход (TP 3 / 5 / 8%, обрезка по встречному уровню)</span>
+      <span><i class="sw ema100"></i>EMA 100</span>
+      <span><i class="sw ema150"></i>EMA 150</span>
+      <span><i class="sw ema200"></i>EMA 200</span>
+      <span class="hint" id="params"></span>
+    </div>
+  </section>
+  <aside class="side">
+    <div class="side-head">
+      <div class="side-tabs" role="tablist">
+        <button id="tab-levels" role="tab" aria-selected="true">Уровни</button>
+      </div>
+      <span class="pill" id="side-count">0</span>
+    </div>
+    <ol class="levels" id="levels"></ol>
+  </aside>
+</div>
+
+<section class="report">
+  <h2>Симуляция торговли</h2>
+  <p class="note" id="report-note">—</p>
+  <div class="totals" id="report-totals"></div>
+  <div class="scroll">
+    <table id="report-table">
+      <thead></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</section>
+
+
+<script>const DATA = __DATA__;</script>
+<script>
+(() => {
+  "use strict";
+
+  const canvas = document.getElementById("chart");
+  const ctx = canvas.getContext("2d");
+  const tip = document.getElementById("tip");
+  const empty = document.getElementById("empty");
+  const tickersBox = document.getElementById("tickers");
+  const tfBox = document.getElementById("timeframes");
+  const aliveOnly = document.getElementById("alive-only");
+  const minorOn = document.getElementById("minor-on");
+  const ema100On = document.getElementById("ema100-on");
+  const ema150On = document.getElementById("ema150-on");
+  const ema200On = document.getElementById("ema200-on");
+  const tabLevels = document.getElementById("tab-levels");
+  const levelsBox = document.getElementById("levels");
+  const statsBox = document.getElementById("stats");
+  const subtitle = document.getElementById("subtitle");
+  const sideCount = document.getElementById("side-count");
+  const paramsBox = document.getElementById("params");
+
+  const PAD = { l: 10, r: 82, t: 14, b: 26 };
+  const COLORS = {
+    res: "#f0656b",
+    sup: "#3fb27f",
+    broken: "#6b7280",
+    up: "#24a0b1",
+    down: "#ff6464",
+    grid: "rgba(255,255,255,.055)",
+    axis: "#8b95a7",
+    cross: "rgba(255,255,255,.28)",
+    minor: "#ffffff",
+    ema100: "#2f80ed",
+    ema150: "#f5a623",
+    ema200: "#ff3b30",
+    muted: "#5b6270",
+  };
+
+  const fmtTime = new Intl.DateTimeFormat("ru-RU", {
+    timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit",
+    year: "2-digit", hour: "2-digit", minute: "2-digit",
+  });
+  const fmtDay = new Intl.DateTimeFormat("ru-RU", {
+    timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", year: "2-digit",
+  });
+  const fmtHour = new Intl.DateTimeFormat("ru-RU", {
+    timeZone: "Europe/Moscow", hour: "2-digit", minute: "2-digit",
+  });
+  const price = (v) => v.toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const money = (v) =>
+    v.toLocaleString("ru-RU", { minimumFractionDigits: 0, maximumFractionDigits: 0 }) + " ₽";
+
+  const state = {
+    ticker: DATA.order.tickers[0],
+    tf: DATA.order.timeframes[0],
+    aliveOnly: false,
+    minorOn: false,
+    ema100: true,
+    ema150: true,
+    ema200: true,
+    side: "levels",
+    view: null,
+    hover: null,
+    drag: null,
+  };
+
+  const tickers = DATA.order.tickers;
+  const timeframes = DATA.order.timeframes;
+
+
+  const slice = () => {
+    const byTicker = DATA.tickers[state.ticker];
+    return byTicker ? byTicker[state.tf] || null : null;
+  };
+
+  /* ---------- layout math ---------- */
+  function measure() {
+    const rect = canvas.getBoundingClientRect();
+    /* A collapsed flex row used to give height 0, and every layer was then
+       drawn into a 1 px canvas — the page looked like all layers on top of
+       each other. Fall back to the CSS minimum instead of drawing a sliver. */
+    const width = Math.max(200, rect.width || 0);
+    const height = Math.max(320, rect.height || 0);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.max(1, Math.round(width * dpr));
+    canvas.height = Math.max(1, Math.round(height * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const inner = height - PAD.t - PAD.b;
+    /* Two panes: price and volume. */
+    const priceH = Math.max(60, inner * 0.78);
+    const volTop = PAD.t + priceH + 16;
+    return {
+      w: width,
+      h: height,
+      top: PAD.t,
+      bottom: PAD.t + priceH,
+      volTop,
+      volBottom: height - PAD.b,
+    };
+  }
+
+  const plotWidth = (L) => Math.max(10, L.w - PAD.l - PAD.r);
+  const barWidth = (L, a, b) => plotWidth(L) / Math.max(1, b - a + 1);
+  const xOf = (i, L, a, b) => PAD.l + (i - a + 0.5) * barWidth(L, a, b);
+  const yOf = (p, L, lo, hi) => L.bottom - ((p - lo) / (hi - lo || 1)) * (L.bottom - L.top);
+
+  /* The whole history is in the payload; the first screen shows the last
+     `visible` bars, the rest is reached by wheel zoom and drag. */
+  const VISIBLE = (DATA.meta && DATA.meta.visible) || 300;
+
+  function defaultView(sliceLen) {
+    const span = Math.max(1, Math.min(VISIBLE, sliceLen));
+    return [sliceLen - span, sliceLen - 1];
+  }
+
+  function clampView(sliceLen) {
+    let [a, b] = state.view || defaultView(sliceLen);
+    const minSpan = Math.min(20, sliceLen);
+    if (b - a + 1 < minSpan) {
+      const mid = Math.round((a + b) / 2);
+      a = mid - Math.floor(minSpan / 2);
+      b = a + minSpan - 1;
+    }
+    a = Math.max(0, Math.min(a, sliceLen - 1));
+    b = Math.max(0, Math.min(b, sliceLen - 1));
+    if (b - a + 1 < minSpan) {
+      if (a === 0) b = Math.min(sliceLen - 1, minSpan - 1);
+      else a = Math.max(0, b - minSpan + 1);
+    }
+    state.view = [a, b];
+  }
+
+  function niceStep(span, target) {
+    const raw = span / Math.max(1, target);
+    const mag = Math.pow(10, Math.floor(Math.log10(raw || 1)));
+    const norm = raw / mag;
+    const mult = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10;
+    return mult * mag;
+  }
+
+  /* ---------- EMA overlays ---------- */
+  const EMA_PERIODS = [100, 150, 200];
+  const EMA_STYLE = {
+    100: { color: COLORS.ema100, width: 1.4 },
+    150: { color: COLORS.ema150, width: 2.0 },
+    200: { color: COLORS.ema200, width: 2.6 },
+  };
+
+  function emaSeries(s, period) {
+    if (!state["ema" + period]) return null;
+    return (s.ema && s.ema[String(period)]) || null;
+  }
+
+  function drawEma(s, L, a, b, lo, hi, period) {
+    const series = emaSeries(s, period);
+    if (!series || !series.v.length) return;
+    const start = Math.max(a, series.o);
+    const end = Math.min(b, series.o + series.v.length - 1);
+    if (start > end) return;
+    const style = EMA_STYLE[period];
+    ctx.strokeStyle = style.color;
+    ctx.lineWidth = style.width;
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    for (let i = start; i <= end; i++) {
+      const x = xOf(i, L, a, b);
+      const y = yOf(series.v[i - series.o], L, lo, hi);
+      if (i === start) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+
+  /* ---------- drawing ---------- */
+  function draw() {
+    const s = slice();
+    const L = measure();
+    ctx.clearRect(0, 0, L.w, L.h);
+    if (!s || !s.bars.length) {
+      empty.hidden = false;
+      return;
+    }
+    empty.hidden = true;
+    clampView(s.bars.length);
+    const [a, b] = state.view;
+    const bars = s.bars;
+
+    let lo = Infinity, hi = -Infinity, maxVol = 0;
+    for (let i = a; i <= b; i++) {
+      const bar = bars[i];
+      if (bar[3] < lo) lo = bar[3];
+      if (bar[2] > hi) hi = bar[2];
+      if (bar[5] > maxVol) maxVol = bar[5];
+    }
+    /* A visible EMA can sit outside the candle range: widen the scale or the
+       line is clipped at the plot edge. */
+    for (const period of EMA_PERIODS) {
+      const series = emaSeries(s, period);
+      if (!series) continue;
+      for (let i = Math.max(a, series.o); i <= b && i < series.o + series.v.length; i++) {
+        const value = series.v[i - series.o];
+        if (value < lo) lo = value;
+        if (value > hi) hi = value;
+      }
+    }
+    /* Scale follows the candles of the visible window. */
+    const pad = (hi - lo) * 0.06 || hi * 0.01 || 1;
+    lo -= pad; hi += pad;
+
+    /* grid + price axis */
+    const step = niceStep(hi - lo, 6);
+    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "left";
+    for (let p = Math.ceil(lo / step) * step; p <= hi; p += step) {
+      const y = yOf(p, L, lo, hi);
+      ctx.strokeStyle = COLORS.grid;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(PAD.l, Math.round(y) + 0.5);
+      ctx.lineTo(PAD.l + plotWidth(L), Math.round(y) + 0.5);
+      ctx.stroke();
+      ctx.fillStyle = COLORS.axis;
+      ctx.fillText(price(p), PAD.l + plotWidth(L) + 8, y);
+    }
+
+    /* volume */
+    ctx.fillStyle = "rgba(139,149,167,.28)";
+    const bw = barWidth(L, a, b);
+    const volH = Math.max(4, L.volBottom - L.volTop);
+    for (let i = a; i <= b; i++) {
+      const bar = bars[i];
+      const h = maxVol ? (bar[5] / maxVol) * volH : 0;
+      const x = xOf(i, L, a, b);
+      ctx.fillRect(x - bw * 0.32, L.volBottom - h, Math.max(1, bw * 0.64), h);
+    }
+
+    /* candles */
+    const bodyW = Math.max(1, bw * 0.66);
+    for (let i = a; i <= b; i++) {
+      const [, o, h, l, c] = bars[i];
+      const x = xOf(i, L, a, b);
+      const color = c >= o ? COLORS.up : COLORS.down;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(Math.round(x) + 0.5, yOf(h, L, lo, hi));
+      ctx.lineTo(Math.round(x) + 0.5, yOf(l, L, lo, hi));
+      ctx.stroke();
+      const y1 = yOf(Math.max(o, c), L, lo, hi);
+      const y2 = yOf(Math.min(o, c), L, lo, hi);
+      ctx.fillStyle = color;
+      ctx.fillRect(x - bodyW / 2, y1, bodyW, Math.max(1, y2 - y1));
+    }
+
+
+    /* EMA overlays sit above candles, below the levels: a level is the point
+       of the page and must stay readable through the averages. */
+    drawEma(s, L, a, b, lo, hi, 100);
+    drawEma(s, L, a, b, lo, hi, 150);
+    drawEma(s, L, a, b, lo, hi, 200);
+
+    /* levels: a horizontal line from the extremum to the confirmed break (or
+       to the last bar while alive), dashed once broken, with a price chip. */
+    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.textAlign = "left";
+    for (const lv of s.levels) {
+      if (state.aliveOnly && lv.breakI !== null) continue;
+      const start = lv.i;
+      const end = lv.breakI !== null ? lv.breakI : bars.length - 1;
+      if (start > b || end < a) continue;
+      const x1 = xOf(Math.max(start, a), L, a, b);
+      const x2 = xOf(Math.min(end, b), L, a, b);
+      const y = yOf(lv.p, L, lo, hi);
+      const alive = lv.breakI === null;
+      const base = lv.kind === "high" ? COLORS.res : COLORS.sup;
+      ctx.strokeStyle = alive ? base : COLORS.broken;
+      ctx.globalAlpha = alive ? 0.85 : 0.45;
+      ctx.lineWidth = alive ? 1.4 : 1;
+      ctx.setLineDash(alive ? [] : [4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(x1, Math.round(y) + 0.5);
+      ctx.lineTo(x2, Math.round(y) + 0.5);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (alive) {
+        /* Keep the price chip inside the plot: at the right edge it used to sit
+           on top of the axis numbers. */
+        const label = price(lv.p);
+        const tw = ctx.measureText(label).width;
+        const plotRight = PAD.l + plotWidth(L);
+        let lx = Math.min(x2, plotRight) - tw - 8;
+        if (lx < x1 + 4) lx = Math.min(x1 + 4, plotRight - tw - 8);
+        ctx.globalAlpha = 0.94;
+        ctx.fillStyle = "#0d1017";
+        ctx.fillRect(lx - 4, y - 8, tw + 8, 15);
+        ctx.fillStyle = base;
+        ctx.fillText(label, lx, y);
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    /* minor extrema: white dots only, no lines, drawn under the major ones.
+       Solid white: at 0.62 alpha on a dark chart they disappeared among the
+       candle wicks. */
+    if (state.minorOn && s.minor) {
+      for (const ex of s.minor) {
+        if (ex.i < a || ex.i > b) continue;
+        const x = xOf(ex.i, L, a, b);
+        const y = yOf(ex.p, L, lo, hi);
+        ctx.beginPath();
+        ctx.arc(x, y, 2.1, 0, Math.PI * 2);
+        ctx.fillStyle = COLORS.minor;
+        ctx.fill();
+      }
+    }
+
+    /* extrema dots */
+    for (const ex of s.extrema) {
+      if (ex.i < a || ex.i > b) continue;
+      const x = xOf(ex.i, L, a, b);
+      const y = yOf(ex.p, L, lo, hi);
+      ctx.beginPath();
+      ctx.arc(x, y, 3.4, 0, Math.PI * 2);
+      ctx.fillStyle = ex.kind === "high" ? COLORS.res : COLORS.sup;
+      ctx.fill();
+      ctx.strokeStyle = "rgba(8,10,14,.85)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    /* Breakout trades are the last layer: white dots at the entry and at the
+       exit, a thin white line between them, the result written on the middle.
+       Everything is white so the marks read as one shape; only the word keeps
+       the green/red colour, on a translucent white plate. */
+    ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    for (const trade of tradesFor(s, state.tf)) {
+      if (trade.entryIndex > b || trade.exitIndex < a) continue;
+      const closed = trade.kind !== "open";
+      const xEntry = xOf(trade.entryIndex, L, a, b);
+      const yEntry = yOf(trade.entry, L, lo, hi);
+      const xExit = xOf(trade.exitIndex, L, a, b);
+      const yExit = yOf(trade.exitPrice, L, lo, hi);
+
+      if (closed) {
+        ctx.strokeStyle = "rgba(255,255,255,.85)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(xEntry, yEntry);
+        ctx.lineTo(xExit, yExit);
+        ctx.stroke();
+      }
+
+      const dots = closed ? [[xEntry, yEntry], [xExit, yExit]] : [[xEntry, yEntry]];
+      for (const [x, y] of dots) {
+        ctx.beginPath();
+        ctx.arc(x, y, 3.4, 0, Math.PI * 2);
+        ctx.fillStyle = "#ffffff";
+        ctx.fill();
+        ctx.strokeStyle = "rgba(8,10,14,.85)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+
+      if (!closed) continue;
+      const label = trade.resultPct > 0 ? "Profit" : "Loss";
+      const tw = ctx.measureText(label).width;
+      /* A crowded chart has no room for the word: keep the dots and the line. */
+      if (Math.abs(xExit - xEntry) < tw + 14) continue;
+      const mx = (xEntry + xExit) / 2;
+      const my = (yEntry + yExit) / 2;
+      ctx.fillStyle = "rgba(255,255,255,.55)";
+      ctx.fillRect(mx - tw / 2 - 4, my - 7, tw + 8, 14);
+      ctx.fillStyle = trade.resultPct > 0 ? "#0f6b3a" : "#a11f28";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, mx, my);
+      ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
+    }
+
+    /* time axis */
+    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.fillStyle = COLORS.axis;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    const tickEvery = Math.max(1, Math.ceil((b - a + 1) / 7));
+    for (let i = a; i <= b; i += tickEvery) {
+      const x = xOf(i, L, a, b);
+      const date = new Date(bars[i][0]);
+      const label = state.tf === "1d" ? fmtDay.format(date) : fmtHour.format(date);
+      ctx.fillText(label, Math.min(Math.max(x, PAD.l + 20), PAD.l + plotWidth(L) - 20), L.h - PAD.b + 6);
+    }
+
+    /* crosshair */
+    if (state.hover) {
+      const { i, y } = state.hover;
+      const x = xOf(i, L, a, b);
+      ctx.strokeStyle = COLORS.cross;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(x + 0.5, L.top);
+      ctx.lineTo(x + 0.5, L.volBottom);
+      ctx.moveTo(PAD.l, y + 0.5);
+      ctx.lineTo(PAD.l + plotWidth(L), y + 0.5);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const value = lo + ((L.bottom - y) / (L.bottom - L.top)) * (hi - lo);
+      ctx.fillStyle = "#0d1017";
+      ctx.fillRect(PAD.l + plotWidth(L) + 2, y - 9, 78, 18);
+      ctx.strokeStyle = COLORS.cross;
+      ctx.strokeRect(PAD.l + plotWidth(L) + 2.5, y - 8.5, 77, 17);
+      ctx.fillStyle = "#e6e9ef";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(price(value), PAD.l + plotWidth(L) + 8, y);
+    }
+  }
+
+  /* ---------- tooltip ---------- */
+  function updateTip(evt) {
+    const s = slice();
+    if (!s || !s.bars.length || !state.hover) { tip.hidden = true; return; }
+    const bar = s.bars[state.hover.i];
+    const date = new Date(bar[0]);
+    const bull = bar[4] >= bar[1];
+    tip.innerHTML =
+      '<div class="t">' + fmtTime.format(date) + "</div>" +
+      '<div class="row"><span>O</span><span>' + price(bar[1]) + "</span></div>" +
+      '<div class="row"><span>H</span><span>' + price(bar[2]) + "</span></div>" +
+      '<div class="row"><span>L</span><span>' + price(bar[3]) + "</span></div>" +
+      '<div class="row"><span>C</span><span style="color:' + (bull ? COLORS.up : COLORS.down) + '">' + price(bar[4]) + "</span></div>" +
+      '<div class="row"><span>V</span><span>' + Math.round(bar[5]).toLocaleString("ru-RU") + "</span></div>";
+    for (const trade of tradesFor(s, state.tf)) {
+      if (trade.entryIndex === state.hover.i) {
+        tip.innerHTML += '<div class="row pat"><span>вход</span><span>' +
+          (trade.long ? "лонг " : "шорт ") + price(trade.entry) +
+          " · SL " + price(trade.stop) + " · TP " + price(trade.take) + "</span></div>";
+      }
+      if (trade.exitIndex === state.hover.i && trade.kind !== "open") {
+        tip.innerHTML += '<div class="row pat"><span>выход</span><span style="color:' +
+          (trade.kind === "TP" ? COLORS.sup : COLORS.res) + '">' + trade.kind + " " +
+          price(trade.exitPrice) + " · " + (trade.resultPct > 0 ? "+" : "") +
+          trade.resultPct.toFixed(2) + "%</span></div>";
+      }
+    }
+    tip.hidden = false;
+    const rect = canvas.getBoundingClientRect();
+    const x = evt.clientX - rect.left;
+    const y = evt.clientY - rect.top;
+    const w = tip.offsetWidth, h = tip.offsetHeight;
+    tip.style.left = (x + w + 18 > rect.width ? x - w - 14 : x + 14) + "px";
+    tip.style.top = Math.max(6, Math.min(y - h / 2, rect.height - h - 6)) + "px";
+  }
+
+  function indexAt(clientX) {
+    const s = slice();
+    if (!s) return null;
+    const L = measure();
+    const [a, b] = state.view;
+    const rect = canvas.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const idx = a + Math.floor((x - PAD.l) / barWidth(L, a, b));
+    if (idx < a || idx > b) return null;
+    return Math.max(0, Math.min(s.bars.length - 1, idx));
+  }
+
+  /* ---------- breakout trades ---------- */
+  /* Entry at the open of the bar after the breakout bar, the stop a little past
+     the broken level, the target a fixed percent of the entry that depends on
+     the timeframe. One position per ticker and timeframe: a signal that fires
+     while a trade is still open is skipped, so two marks can never share a bar.
+     A bar that touches both levels counts as a stop — the intra-bar order is
+     unknown (ADR-012). */
+  const TP_BY_TF = { "1h": 3.0, "4h": 5.0, "1d": 8.0 };
+  const TP_FALLBACK = 2.0;
+  const SL_PAD_BPS = 10.0;
+  /* Chasing filter: if the entry open has already jumped more than this percent
+     away from the breakout bar's close, the trade is skipped. Entering there
+     means buying far above the level the stop is built on, so the risk grows
+     while the target stays fixed — GAZP 1d 06.03.2026 -> 09.03.2026 opened
+     +2.90% above the breakout close and +4.05% above the level, which turned a
+     4% target into a 1:1 trade. */
+  const GAP_MAX_PCT = 1.0;
+  /* Counter-level filter: a live level (formed before the entry, not broken
+     yet) either between the entry and the target or within this percent of
+     the entry blocks the trade. MGNT 1h 16.11.2026 17:00 closed the breakout
+     bar right on the level from 10.11.2026 10:00 and the long was stopped at
+     once: the level sat 0.05% behind the entry. */
+  const COUNTER_LEVEL_PCT = 0.5;
+  /* Money model: a fixed notional per trade, the commission charged on both
+     sides as a share of that notional. */
+  const START_BALANCE = 100000;
+  const NOTIONAL = 100000;
+  const COMMISSION_PCT = 0.05;
+  /* Full cost model, same sources as the repository:
+     - config/costs.json v3: spread is a FULL spread, each side pays half plus
+       slippage; entry and SL are market orders, TP is a limit and pays nothing
+       (ADR-016);
+     - commission 0.05% per side (config/commissions.py);
+     - margin fee per calendar night (config/commissions.py, ADR-018): a short
+       pays the tariff on the whole notional, a fully covered long pays 0. */
+  const COSTS_BY_TICKER = { MGNT: [3, 4], T: [2, 3], VTBR: [2, 3], GAZP: [2, 3], AFLT: [6, 8], PLZL: [4, 5] };
+  const DEFAULT_COSTS = [4, 5];
+  const TF_MS = { "1h": 3600000, "4h": 14400000, "1d": 86400000 };
+  const MSK_OFFSET_MS = 3 * 3600000;
+  const MARGIN_MIN_BORROWED = 0.01;
+  const MARGIN_BRACKETS = [
+    [5000, 5, 0], [50000, 40, 0], [100000, 75, 0], [250000, 180, 0],
+    [500000, 350, 0], [1000000, 700, 0], [2500000, 1750, 0],
+    [5000000, 3500, 0], [10000000, 6900, 0],
+    [25000000, 0, 0.068], [50000000, 0, 0.065], [Infinity, 0, 0.057],
+  ];
+  const costsFor = (ticker) => COSTS_BY_TICKER[ticker] || DEFAULT_COSTS;
+
+  function dailyMarginFee(borrowed) {
+    if (borrowed < MARGIN_MIN_BORROWED) return 0;
+    for (const [max, fee, pct] of MARGIN_BRACKETS) {
+      if (borrowed <= max) return fee + (borrowed * pct) / 100;
+    }
+    return 0;
+  }
+
+  function mskDateKey(ms) {
+    const d = new Date(ms + MSK_OFFSET_MS);
+    return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  }
+
+  function marginNights(entryTime, exitTime, tf) {
+    const exit = exitTime + (TF_MS[tf] || 0);
+    return Math.max(0, Math.round((mskDateKey(exit) - mskDateKey(entryTime)) / 86400000));
+  }
+
+  function tickerOf(s) {
+    for (const ticker of DATA.order.tickers) {
+      const byTf = DATA.tickers[ticker] || {};
+      for (const tf of DATA.order.timeframes) {
+        if (byTf[tf] === s) return ticker;
+      }
+    }
+    return null;
+  }
+
+  const takeProfit = (tf) => TP_BY_TF[tf] ?? TP_FALLBACK;
+
+  function breakoutTrades(s, tf, ticker) {
+    const trades = [];
+    const bars = s.bars;
+    const tpPct = takeProfit(tf);
+    const [spreadBps, slippageBps] = costsFor(ticker);
+    /* Half of the full spread plus slippage on one market side (ADR-016). */
+    const half = (spreadBps / 2 + slippageBps) / 10000;
+    /* Levels come in payload order, not in time order: the one-position rule
+       needs them sorted by the breakout bar. */
+    const signals = s.levels
+      .filter((lv) => lv.breakI !== null && lv.dir)
+      .sort((x, y) => x.breakI - y.breakI);
+    let busyUntil = -1;
+    let skippedGap = 0;
+    let skippedLevel = 0;
+    for (const lv of signals) {
+      const entryIndex = lv.breakI + 1;
+      if (entryIndex >= bars.length) continue;
+      if (entryIndex <= busyUntil) continue;
+      const long = lv.dir === "up";
+      /* Signed gap: how far the entry open already moved past the breakout
+         close in the trade's direction. A gap against the trade is not
+         chasing and stays allowed. */
+      const gap = ((bars[entryIndex][1] - bars[lv.breakI][4]) / bars[lv.breakI][4]) * 100;
+      if ((long ? gap : -gap) > GAP_MAX_PCT) {
+        skippedGap += 1;
+        continue;
+      }
+      const pad = (lv.p * SL_PAD_BPS) / 10000;
+      const stop = long ? lv.p - pad : lv.p + pad;
+      const entry = bars[entryIndex][1];
+      if (long ? entry <= stop : entry >= stop) continue;
+      let take = long ? entry * (1 + tpPct / 100) : entry * (1 - tpPct / 100);
+      /* Counter-level check: the level must have been formed before the entry
+         and still be alive at the entry. A level within COUNTER_LEVEL_PCT of
+         the entry (ahead or behind) means the entry sits on the wall itself
+         and blocks the trade. A level ahead of the entry but before the target
+         caps the move: the take is pulled back to the nearest such level and
+         the trade is kept (ADR-053 follow-up). */
+      const dir = long ? 1 : -1;
+      let blocked = false;
+      let cap = null;
+      for (const other of s.levels) {
+        if (other === lv || other.i >= entryIndex) continue;
+        if (other.breakI != null && other.breakI <= entryIndex) continue;
+        const dist = ((other.p - entry) / entry) * 100 * dir;
+        if (Math.abs(dist) <= COUNTER_LEVEL_PCT) {
+          blocked = true;
+          break;
+        }
+        if (dist > 0 && dist < tpPct) {
+          if (cap === null || dist < ((cap - entry) / entry) * 100 * dir) cap = other.p;
+        }
+      }
+      if (blocked) {
+        skippedLevel += 1;
+        continue;
+      }
+      if (cap !== null) {
+        take = long ? Math.min(take, cap) : Math.max(take, cap);
+      }
+      let exitIndex = null;
+      let exitPrice = null;
+      let kind = "open";
+      for (let i = entryIndex + 1; i < bars.length; i++) {
+        const bar = bars[i];
+        if (long) {
+          if (bar[3] <= stop) { exitIndex = i; exitPrice = stop; kind = "SL"; break; }
+          if (bar[2] >= take) { exitIndex = i; exitPrice = take; kind = "TP"; break; }
+        } else {
+          if (bar[2] >= stop) { exitIndex = i; exitPrice = stop; kind = "SL"; break; }
+          if (bar[3] <= take) { exitIndex = i; exitPrice = take; kind = "TP"; break; }
+        }
+      }
+      if (exitIndex === null) {
+        exitIndex = bars.length - 1;
+        exitPrice = bars[exitIndex][4];
+      }
+      busyUntil = exitIndex;
+      const sign = long ? 1 : -1;
+      /* Costs change execution prices, never the levels: entry and SL are
+         market orders (half spread + slippage against the trader), TP is a
+         limit order and pays nothing (ADR-016). */
+      const entryFill = entry * (1 + half * sign);
+      const exitFill = kind === "TP" ? exitPrice : exitPrice * (1 - half * sign);
+      const resultPct = ((exitFill - entryFill) / entryFill) * 100 * sign;
+      const gross = (NOTIONAL * resultPct) / 100;
+      const openFee = (NOTIONAL * COMMISSION_PCT) / 100;
+      const closeFee = kind === "open" ? 0 : (NOTIONAL * (exitFill / entryFill) * COMMISSION_PCT) / 100;
+      /* Margin: a short is a securities loan and pays the tariff on the whole
+         notional; a long is covered by its own funds and pays 0 (ADR-018). */
+      const nights = kind === "open" ? 0 : marginNights(bars[entryIndex][0], bars[exitIndex][0], tf);
+      const borrowed = long ? 0 : NOTIONAL;
+      const margin = kind === "open" ? 0 : dailyMarginFee(borrowed) * nights;
+      const commission = openFee + closeFee;
+      const net = kind === "open" ? 0 : gross - commission - margin;
+      trades.push({
+        long,
+        entryIndex,
+        entry,
+        entryFill,
+        stop,
+        take,
+        exitIndex,
+        exitPrice,
+        exitFill,
+        kind,
+        resultPct,
+        gross,
+        commission,
+        margin,
+        nights,
+        net,
+        entryTime: bars[entryIndex][0],
+        exitTime: bars[exitIndex][0],
+        bars: exitIndex - entryIndex,
+      });
+    }
+    trades.skippedGap = skippedGap;
+    trades.skippedLevel = skippedLevel;
+    return trades;
+  }
+
+
+  /* The cache is keyed by the slice and then by the timeframe: the target
+     depends on the timeframe, so one slice can hold two different trade sets. */
+  const tradesCache = new WeakMap();
+  function tradesFor(s, tf) {
+    let byTf = tradesCache.get(s);
+    if (!byTf) {
+      byTf = new Map();
+      tradesCache.set(s, byTf);
+    }
+    let trades = byTf.get(tf);
+    if (!trades) {
+      trades = breakoutTrades(s, tf, tickerOf(s));
+      byTf.set(tf, trades);
+    }
+    return trades;
+  }
+
+  function tradeSummary(trades) {
+    const closed = trades.filter((trade) => trade.kind !== "open");
+    const tp = closed.filter((trade) => trade.kind === "TP").length;
+    const sl = closed.filter((trade) => trade.kind === "SL").length;
+    const wins = closed.filter((trade) => trade.net > 0).length;
+    const gross = closed.reduce((acc, trade) => acc + trade.gross, 0);
+    const commission = closed.reduce((acc, trade) => acc + trade.commission, 0);
+    const margin = closed.reduce((acc, trade) => acc + trade.margin, 0);
+    const net = closed.reduce((acc, trade) => acc + trade.net, 0);
+    return {
+      trades: trades.length,
+      closed: closed.length,
+      tp,
+      sl,
+      open: trades.length - closed.length,
+      wins,
+      winRate: closed.length ? (wins / closed.length) * 100 : 0,
+      gross,
+      commission,
+      margin,
+      net,
+      balance: START_BALANCE + net,
+      skippedGap: trades.skippedGap || 0,
+      skippedLevel: trades.skippedLevel || 0,
+    };
+  }
+
+  /* ---------- ui ---------- */
+  function chip(label, pressed, onClick, title) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = label;
+    b.setAttribute("aria-pressed", String(pressed));
+    if (title) b.title = title;
+    b.addEventListener("click", onClick);
+    return b;
+  }
+
+  function renderSegments() {
+    tickersBox.replaceChildren(...tickers.map((t) =>
+      chip(t, t === state.ticker, () => { state.ticker = t; state.view = null; sync(); })));
+    tfBox.replaceChildren(...timeframes.map((tf) =>
+      chip(tf, tf === state.tf, () => { state.tf = tf; state.view = null; sync(); })));
+  }
+
+  /* ---------- simulation report ---------- */
+  /* Every ticker and timeframe is simulated on its own balance of the same
+     size: the page is a screening tool, not one shared account. Rows are
+     built from the same trade lists the chart draws. */
+  const REPORT_COLUMNS = [
+    "Тикер", "ТФ", "TP", "Сделок", "Пропущ. гэп", "Пропущ. ур.", "TP", "SL",
+    "Открыто", "Win", "Валовая", "Комиссия", "Маржа", "Чистая", "Баланс",
+  ];
+
+  function reportRows() {
+    const rows = [];
+    for (const ticker of tickers) {
+      const byTf = DATA.tickers[ticker] || {};
+      for (const tf of timeframes) {
+        const s = byTf[tf];
+        if (!s || !s.bars.length) {
+          rows.push({ ticker, tf, empty: true });
+          continue;
+        }
+        const trades = tradesFor(s, tf);
+        rows.push({ ticker, tf, empty: false, ts: tradeSummary(trades) });
+      }
+    }
+    return rows;
+  }
+
+  function reportTotals(rows) {
+    const total = {
+      trades: 0, tp: 0, sl: 0, open: 0, wins: 0, closed: 0,
+      gross: 0, commission: 0, margin: 0, net: 0, balance: 0, skippedGap: 0, skippedLevel: 0,
+    };
+    for (const row of rows) {
+      if (row.empty) continue;
+      const ts = row.ts;
+      total.trades += ts.trades;
+      total.tp += ts.tp;
+      total.sl += ts.sl;
+      total.open += ts.open;
+      total.wins += ts.wins;
+      total.closed += ts.closed;
+      total.gross += ts.gross;
+      total.commission += ts.commission;
+      total.margin += ts.margin;
+      total.net += ts.net;
+      total.balance += ts.balance;
+      total.skippedGap += ts.skippedGap;
+      total.skippedLevel += ts.skippedLevel;
+    }
+    total.winRate = total.closed ? (total.wins / total.closed) * 100 : 0;
+    return total;
+  }
+
+  function cell(text, cls) {
+    const td = document.createElement("td");
+    td.textContent = text;
+    if (cls) td.className = cls;
+    return td;
+  }
+
+  const signClass = (value) => (value > 0 ? "pos" : value < 0 ? "neg" : "");
+
+  function renderReport() {
+    const rows = reportRows();
+    const total = reportTotals(rows);
+    const head = document.querySelector("#report-table thead");
+    const body = document.querySelector("#report-table tbody");
+
+    const headRow = document.createElement("tr");
+    for (const title of REPORT_COLUMNS) {
+      const th = document.createElement("th");
+      th.textContent = title;
+      headRow.append(th);
+    }
+    head.replaceChildren(headRow);
+
+    const bodyRows = rows.map((row) => {
+      const tr = document.createElement("tr");
+      tr.append(cell(row.ticker), cell(row.tf));
+      if (row.empty) {
+        const td = cell("нет свечей");
+        td.colSpan = REPORT_COLUMNS.length - 2;
+        tr.append(td);
+        return tr;
+      }
+      const ts = row.ts;
+      tr.append(
+        cell(takeProfit(row.tf).toFixed(1) + "%"),
+        cell(String(ts.trades)),
+        cell(ts.skippedGap ? String(ts.skippedGap) : "—"),
+        cell(ts.skippedLevel ? String(ts.skippedLevel) : "—"),
+        cell(String(ts.tp)),
+        cell(String(ts.sl)),
+        cell(ts.open ? String(ts.open) : "—"),
+        cell(ts.closed ? ts.winRate.toFixed(1) + "%" : "—"),
+        cell(money(ts.gross), signClass(ts.gross)),
+        cell(money(-ts.commission), ts.commission ? "neg" : ""),
+        cell(money(-ts.margin), ts.margin ? "neg" : ""),
+        cell(money(ts.net), signClass(ts.net)),
+        cell(money(ts.balance)),
+      );
+      return tr;
+    });
+
+    const totalRow = document.createElement("tr");
+    totalRow.className = "total";
+    totalRow.append(
+      cell("Итого"), cell(`${rows.filter((row) => !row.empty).length} срезов`),
+      cell(""),
+      cell(String(total.trades)),
+      cell(total.skippedGap ? String(total.skippedGap) : "—"),
+      cell(total.skippedLevel ? String(total.skippedLevel) : "—"),
+      cell(String(total.tp)),
+      cell(String(total.sl)),
+      cell(total.open ? String(total.open) : "—"),
+      cell(total.closed ? total.winRate.toFixed(1) + "%" : "—"),
+      cell(money(total.gross), signClass(total.gross)),
+      cell(money(-total.commission), "neg"),
+      cell(money(-total.margin), total.margin ? "neg" : ""),
+      cell(money(total.net), signClass(total.net)),
+      cell(money(total.balance)),
+    );
+    body.replaceChildren(...bodyRows, totalRow);
+
+    const change = total.net;
+    const changePct = (change / START_BALANCE) * 100;
+    const totals = [
+      ["Баланс на срез", money(START_BALANCE)],
+      ["Сумма сделки", money(NOTIONAL)],
+      ["Комиссия", COMMISSION_PCT + "% за вход и выход"],
+      ["Сделок", String(total.trades)],
+      ["Пропущено по гэпу", String(total.skippedGap)],
+      ["Пропущено по уровню", String(total.skippedLevel)],
+      ["Win Rate", total.closed ? total.winRate.toFixed(1) + "%" : "—"],
+      ["Валовая", money(total.gross)],
+      ["Комиссии", money(-total.commission)],
+      ["Маржа", money(-total.margin)],
+      ["Чистый итог", money(change)],
+      ["Прирост", (changePct > 0 ? "+" : "") + changePct.toFixed(2) + "%"],
+    ];
+    document.getElementById("report-totals").replaceChildren(
+      ...totals.map(([label, value]) => {
+        const el = document.createElement("span");
+        el.innerHTML = label + " <b>" + value + "</b>";
+        return el;
+      }),
+    );
+    document.getElementById("report-note").textContent =
+      "Каждый тикер и таймфрейм считается на своём балансе " + money(START_BALANCE) +
+      "; сумма сделки фиксирована " + money(NOTIONAL) +
+      "; комиссия " + COMMISSION_PCT + "% от суммы сделки берётся на входе и на выходе; " +
+      "спред (полный, каждая сторона платит половину) и проскальзывание — по config/costs.json v3: " +
+      "вход и стоп исполняются как маркет, TP — лимитка без издержек; " +
+      "маржа — по тарифной таблице за каждую календарную ночь: шорт платит от всего нотионала, " +
+      "лонг с полным покрытием — 0. " +
+      "Цель по таймфреймам: 1ч " + takeProfit("1h") + "%, 4ч " + takeProfit("4h") +
+      "%, 1д " + takeProfit("1d") + "%. Открытые сделки в деньги не входят. " +
+      "Вход не берётся, если открытие следующей свечи уже ушло более чем на " +
+      GAP_MAX_PCT + "% от закрытия свечи пробития в сторону сделки. " +
+      "Вход не берётся, если живой уровень (образован до входа и ещё не сломан) лежит в пределах " +
+      COUNTER_LEVEL_PCT + "% от цены входа; уровень впереди в пределах цели обрезает TP до него.";
+  }
+
+
+  function renderStats() {
+    const s = slice();
+    if (!s || !s.bars.length) { statsBox.replaceChildren(); return; }
+    const sm = s.summary;
+    const last = new Date(s.bars[s.bars.length - 1][0]);
+    const items = [
+      ["Баров", s.bars.length],
+      ["Линий", sm.levels],
+      ["Точек", sm.points ?? sm.levels],
+    ];
+    items.push(
+      ["Сопротивлений", sm.highs, "res"],
+      ["Поддержек", sm.lows, "sup"],
+      ["Живых", sm.alive],
+      ["Пробитых", sm.broken],
+    );
+    if (state.minorOn && sm.minor) items.push(["Мелких", sm.minor]);
+    const trades = tradesFor(s, state.tf);
+    if (trades.length) {
+      const ts = tradeSummary(trades);
+      items.push(["Пробоев", ts.trades]);
+      items.push(["Win Rate", ts.winRate.toFixed(1) + "%"]);
+      items.push(["TP", ts.tp, "sup"]);
+      items.push(["SL", ts.sl, "res"]);
+      if (ts.open) items.push(["Открыто", ts.open]);
+      items.push(["Чистыми", money(ts.net)]);
+      items.push(["Баланс", money(ts.balance)]);
+    }
+    statsBox.replaceChildren(...items.map(([label, value, cls]) => {
+      const el = document.createElement("span");
+      el.className = "pill" + (cls ? " " + cls : "");
+      el.innerHTML = label + " <b>" + value + "</b>";
+      return el;
+    }));
+    subtitle.textContent = state.ticker + " · " + state.tf + " · последний бар " + fmtTime.format(last);
+    /* The payload describes patterns and test TP/SL too; this page keeps only
+       the horizontal levels, so the hint is rewritten instead of copied. */
+    paramsBox.textContent =
+      "уровни: экстремумы по телам · склейка близких по средней · пробой от последней точки";
+  }
+
+  function renderLevels() {
+    const s = slice();
+    levelsBox.replaceChildren();
+    if (!s || !s.levels.length) {
+      const li = document.createElement("li");
+      li.className = "empty-list";
+      li.textContent = "Экстремумов нет — фильтры не пропустили ни одной точки";
+      levelsBox.append(li);
+      sideCount.textContent = "0";
+      return;
+    }
+    const rows = s.levels
+      .filter((lv) => !state.aliveOnly || lv.breakI === null)
+      .slice()
+      .sort((x, y) => y.i - x.i);
+    sideCount.textContent = String(rows.length);
+    for (const lv of rows) {
+      const li = document.createElement("li");
+      li.tabIndex = 0;
+      const alive = lv.breakI === null;
+      const mark = document.createElement("span");
+      mark.className = "mark " + (alive ? lv.kind : "broken");
+      const main = document.createElement("div");
+      main.className = "main";
+      const p = document.createElement("div");
+      p.className = "price";
+      p.textContent = price(lv.p);
+      const pts = lv.pts && lv.pts.length ? lv.pts : [{ i: lv.i, t: lv.t, p: lv.p }];
+      if (pts.length > 1) {
+        const mult = document.createElement("i");
+        mult.className = "mult";
+        mult.textContent = "×" + pts.length;
+        p.append(mult);
+      }
+      const when = document.createElement("div");
+      when.className = "when";
+      const kindLabel = lv.kind === "high" ? "макс" : "мин";
+      const first = fmtTime.format(new Date(lv.t));
+      if (pts.length > 1) {
+        const last = fmtTime.format(new Date(pts[pts.length - 1].t));
+        when.textContent = kindLabel + " · " + first + " … " + last;
+      } else {
+        when.textContent = kindLabel + " · " + first;
+      }
+      main.append(p, when);
+      li.append(mark, main);
+      const tag = document.createElement("span");
+      tag.className = "tag" + (alive ? " alive" : "");
+      tag.textContent = alive ? "живой" : "пробит";
+      li.append(tag);
+      const tips = pts.length > 1
+        ? ["средняя из точек: " + pts.map((pt) => price(pt.p) + " " + fmtTime.format(new Date(pt.t))).join(" · ")]
+        : [];
+      if (!alive && lv.breakT) tips.push("пробой " + fmtTime.format(new Date(lv.breakT)) + " по " + price(lv.breakP));
+      if (tips.length) li.title = tips.join("\n");
+      const focus = () => {
+        const half = Math.max(30, Math.round((state.view ? state.view[1] - state.view[0] : 120) / 2));
+        state.view = [lv.i - half, lv.i + half];
+        draw();
+      };
+      li.addEventListener("click", focus);
+      li.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); focus(); }
+      });
+      levelsBox.append(li);
+    }
+  }
+
+  function renderSide() {
+    tabLevels.setAttribute("aria-selected", "true");
+    renderLevels();
+  }
+
+  function sync() {
+    renderSegments();
+    renderStats();
+    renderSide();
+    draw();
+  }
+
+  /* The report depends on every slice, not on the selected one: it is built
+     once on load and does not change with the ticker or timeframe chips. */
+
+  /* ---------- interactions ---------- */
+  canvas.addEventListener("mousemove", (evt) => {
+    if (state.drag) {
+      const s = slice();
+      if (!s) return;
+      const L = measure();
+      const bw = barWidth(L, state.view[0], state.view[1]);
+      const shift = Math.round((state.drag.x - evt.clientX) / bw);
+      const span = state.drag.b - state.drag.a;
+      let a = state.drag.a + shift;
+      a = Math.max(0, Math.min(a, s.bars.length - 1 - span));
+      state.view = [a, a + span];
+      draw();
+      tip.hidden = true;
+      return;
+    }
+    const idx = indexAt(evt.clientX);
+    const rect = canvas.getBoundingClientRect();
+    state.hover = idx === null ? null : { i: idx, y: evt.clientY - rect.top };
+    draw();
+    updateTip(evt);
+  });
+
+  canvas.addEventListener("mouseleave", () => {
+    state.hover = null;
+    tip.hidden = true;
+    draw();
+  });
+
+  canvas.addEventListener("mousedown", (evt) => {
+    const s = slice();
+    if (!s) return;
+    state.drag = { x: evt.clientX, a: state.view[0], b: state.view[1] };
+    canvas.classList.add("panning");
+  });
+
+  window.addEventListener("mouseup", () => {
+    state.drag = null;
+    canvas.classList.remove("panning");
+  });
+
+  canvas.addEventListener("wheel", (evt) => {
+    const s = slice();
+    if (!s || !s.bars.length) return;
+    evt.preventDefault();
+    const L = measure();
+    const [a, b] = state.view;
+    const rect = canvas.getBoundingClientRect();
+    const ratio = Math.min(0.95, Math.max(0.05, (evt.clientX - rect.left - PAD.l) / plotWidth(L)));
+    const anchor = a + ratio * (b - a);
+    const factor = evt.deltaY > 0 ? 1.18 : 1 / 1.18;
+    const span = Math.max(20, Math.min(s.bars.length, Math.round((b - a + 1) * factor)));
+    let na = Math.round(anchor - ratio * (span - 1));
+    na = Math.max(0, Math.min(na, s.bars.length - span));
+    state.view = [na, na + span - 1];
+    draw();
+  }, { passive: false });
+
+  aliveOnly.addEventListener("change", () => {
+    state.aliveOnly = aliveOnly.checked;
+    renderSide();
+    draw();
+  });
+
+  minorOn.addEventListener("change", () => {
+    state.minorOn = minorOn.checked;
+    renderStats();
+    draw();
+  });
+
+  ema100On.addEventListener("change", () => {
+    state.ema100 = ema100On.checked;
+    draw();
+  });
+
+  ema150On.addEventListener("change", () => {
+    state.ema150 = ema150On.checked;
+    draw();
+  });
+
+  ema200On.addEventListener("change", () => {
+    state.ema200 = ema200On.checked;
+    draw();
+  });
+
+  tabLevels.addEventListener("click", () => {
+    renderSide();
+  });
+
+  document.getElementById("reset").addEventListener("click", () => {
+    state.view = null;
+    draw();
+  });
+
+  document.getElementById("all").addEventListener("click", () => {
+    const s = slice();
+    if (!s || !s.bars.length) return;
+    state.view = [0, s.bars.length - 1];
+    draw();
+  });
+
+  /* The last trade is often far from the default window: jump to it so the
+     marks are found without scrolling the whole history. */
+  function jumpToLastTrade() {
+    const s = slice();
+    if (!s || !s.bars.length) return;
+    const trades = tradesFor(s, state.tf);
+    if (!trades.length) return;
+    const trade = trades[trades.length - 1];
+    const span = Math.max(60, Math.min(s.bars.length, trade.exitIndex - trade.entryIndex + 40));
+    const mid = Math.round((trade.entryIndex + trade.exitIndex) / 2);
+    let from = Math.round(mid - span / 2);
+    from = Math.max(0, Math.min(from, s.bars.length - span));
+    state.view = [from, from + span - 1];
+    draw();
+  }
+
+  document.getElementById("jump-trades").addEventListener("click", jumpToLastTrade);
+
+  document.addEventListener("keydown", (evt) => {
+    if (evt.target && /^(INPUT|TEXTAREA|SELECT)$/.test(evt.target.tagName)) return;
+    const map = { "1": 0, "2": 1, "3": 2, "4": 3 };
+    if (evt.key in map && tickers[map[evt.key]]) {
+      state.ticker = tickers[map[evt.key]];
+      state.view = null; sync(); return;
+    }
+    const tfKey = evt.key.toLowerCase();
+    const tfMap = { h: "1h", "4": "4h", d: "1d" };
+    if (tfMap[tfKey] && timeframes.includes(tfMap[tfKey])) {
+      state.tf = tfMap[tfKey];
+      state.view = null; sync(); return;
+    }
+    if (tfKey === "r") { state.view = null; draw(); }
+    if (tfKey === "t") { jumpToLastTrade(); return; }
+    if (tfKey === "a") {
+      const s = slice();
+      if (s && s.bars.length) { state.view = [0, s.bars.length - 1]; draw(); }
+    }
+  });
+
+  new ResizeObserver(() => draw()).observe(canvas);
+
+  renderReport();
+  sync();
+})();
+</script>
+</body>
+</html>
