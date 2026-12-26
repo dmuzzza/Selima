@@ -68,7 +68,9 @@ def test_main_writes_the_page(tmp_path: Path) -> None:
     payload = write(tmp_path / "data.json", json.dumps(PAYLOAD))
     out = tmp_path / "out" / "page.html"
 
-    code = main(["--template", str(template), "--data", str(payload), "--out", str(out)])
+    code = main(
+        ["--no-data", "--template", str(template), "--data", str(payload), "--out", str(out)]
+    )
 
     assert code == 0
     assert out.read_text(encoding="utf-8") == "<p>const DATA = " + json.dumps(PAYLOAD) + ";</p>"

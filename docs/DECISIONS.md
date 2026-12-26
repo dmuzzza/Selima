@@ -4690,3 +4690,19 @@ JS (`breakoutTrades`) — живёт внутри файла, поэтому б�
 выводится подсказка собрать страницу (`python scripts/situation_levels.py`). Сборщик
 подставляет payload вместо всего плейсхолдера, поэтому собранная страница отличается
 от прежнего снимка только guard'ом.
+
+**Дополнение 2026-12-20 (источник уровней — стратегия).** Уровни в payload строились
+старым `src/visualization/situation.py` (склейка с будущими участниками — look-ahead,
+ADR-054), генератор которого утерян. Источник заменён на `build_causal_levels` с
+числами `config/level_breakout.json`: страница показывает те же линии, что торгует
+стратегия. Генератор payload — `src/visualization/level_breakout_payload.py`
+(`build_slice`: `bars`, `extrema`, `minor`, `levels`, `summary`, `ema`; EMA прогревается
+на всей истории до среза), команда одна: `scripts/situation_levels.py` читает
+PostgreSQL, пишет payload и собирает `out/situation_levels.html` (`--no-data` —
+пересборка без БД). `CausalLevel.member_points` добавлен, чтобы подсказка уровня
+перечисляла даты участников. JS-модель сделок (`breakoutTrades`) осталась в шаблоне:
+числа на странице — модельные, не `execute_trades` стратегии. TP по ТФ в шаблоне
+приведены к `docs/SITUATION_STRATEGY.md`: 1.5/2.5/4.0.
+
+**Цена решения.** Сделки/прибыль на странице изменятся: уровни стали причинными.
+Сведение JS-модели с движком стратегии — отдельный шаг.

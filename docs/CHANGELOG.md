@@ -15,6 +15,19 @@
   всего плейсхолдера; собранная страница отличается от прежнего снимка только этим
   guard'ом (проверено построчным диффом).
 
+### Changed
+
+- **Страница уровней показывает причинные уровни стратегии `level_breakout` (ADR-056).**
+  Уровни в payload больше не строятся JS/старым `situation.py`: их даёт
+  `build_causal_levels` с числами `config/level_breakout.json`, тот же код, что торгует
+  стратегия. `scripts/situation_levels.py` одной командой читает свечи из PostgreSQL,
+  собирает payload (`src/visualization/level_breakout_payload.py`: `bars`, `extrema`,
+  `minor`, `levels`, `summary`, `ema`) и пишет `out/situation_levels.html`; `--no-data`
+  пересобирает страницу из сохранённого payload. `CausalLevel.member_points` хранит
+  точки уровня, поэтому в подсказке снова видны все даты участников. TP в JS-модели
+  страницы: 1.5/2.5/4.0 по ТФ (как в `docs/SITUATION_STRATEGY.md`).
+  `tests/test_level_breakout_payload.py` (9 тестов), `tests/test_level_breakout.py` +2.
+
 ### Added
 
 - **Рабочая страница уровней разложена на шаблон, payload и сборщик (ADR-056).**

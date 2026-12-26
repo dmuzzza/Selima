@@ -314,7 +314,7 @@
       <span><i class="sw low"></i>поддержка</span>
       <span><i class="sw broken"></i>пробит</span>
       <span><i class="dot-minor"></i>мелкий экстремум</span>
-      <span><i class="sw trade"></i>вход → выход (TP 3 / 5 / 8%, обрезка по встречному уровню)</span>
+      <span><i class="sw trade"></i>вход → выход (TP 1.5 / 2.5 / 4%, обрезка по встречному уровню)</span>
       <span><i class="sw ema100"></i>EMA 100</span>
       <span><i class="sw ema150"></i>EMA 150</span>
       <span><i class="sw ema200"></i>EMA 200</span>
@@ -830,8 +830,8 @@
      while a trade is still open is skipped, so two marks can never share a bar.
      A bar that touches both levels counts as a stop — the intra-bar order is
      unknown (ADR-012). */
-  const TP_BY_TF = { "1h": 3.0, "4h": 5.0, "1d": 8.0 };
-  const TP_FALLBACK = 2.0;
+  const TP_BY_TF = { "1h": 1.5, "4h": 2.5, "1d": 4.0 };
+  const TP_FALLBACK = 2.5;
   const SL_PAD_BPS = 10.0;
   /* Chasing filter: if the entry open has already jumped more than this percent
      away from the breakout bar's close, the trade is skipped. Entering there

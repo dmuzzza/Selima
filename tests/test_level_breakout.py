@@ -105,6 +105,55 @@ def test_no_level_is_built_on_a_short_series() -> None:
     assert build_causal_levels(bars, RULES_4H) == []
 
 
+def test_a_level_keeps_the_points_that_built_it() -> None:
+    bars = breakout_series()
+
+    for level in build_causal_levels(bars, RULES_4H):
+        assert level.members == len(level.member_points)
+        assert level.start_index == level.member_points[0][0]
+        assert level.last_member_index == level.member_points[-1][0]
+
+
+def weekday_candles(closes: list[float]) -> list[Candle]:
+    """Bars every 4 hours on weekdays only: a weekend bar is anomalous (ADR-051)."""
+    bars: list[Candle] = []
+    moment = datetime(2026, 1, 5, 10, 0)  # Monday
+    previous = closes[0]
+    for index, close in enumerate(closes):
+        while moment.weekday() >= 5:
+            moment += timedelta(hours=4)
+        open_ = close if index == 0 else (previous + close) / 2.0
+        bars.append(
+            Candle(
+                open_time=moment,
+                open=open_,
+                high=max(open_, close) * 1.001,
+                low=min(open_, close) * 0.999,
+                close=close,
+                volume=1000,
+            )
+        )
+        previous = close
+        moment += timedelta(hours=4)
+    return bars
+
+
+def test_close_extrema_join_one_level_and_keep_both_points() -> None:
+    up = [100.0 + 0.5 * step for step in range(21)]  # 100 -> 110
+    down = [110.0 - 0.25 * step for step in range(1, 21)]  # 109.75 -> 105
+    again = [105.0 + 0.245 * step for step in range(1, 21)]  # peak 109.9
+    down_again = [109.9 - 0.25 * step for step in range(1, 21)]
+    breakout = [105.0 + 0.5 * step for step in range(1, 21)]
+    bars = weekday_candles(up + down + again + down_again + breakout)
+
+    joined = [level for level in build_causal_levels(bars, RULES_4H) if level.members > 1]
+
+    assert joined, "two peaks within 0.4% must build one level"
+    level = max(joined, key=lambda item: item.price)
+    assert level.members == 2
+    assert [price for _, price in level.member_points] == [110.0, 109.9]
+
+
 # ── signals ──────────────────────────────────────────────────────────────────
 
 

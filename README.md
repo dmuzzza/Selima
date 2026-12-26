@@ -173,7 +173,7 @@ p_selima_v8.1/
 | Мультиинструмент: одно правило на 20 бумагах (Markdown + CSV + JSON) | `uv run python scripts/portfolio_run.py --tag t2-20` |
 | Единый вердикт: гейты по пулу, holdout, издержкам, плато, null-тесту (Markdown + JSON) | `uv run python scripts/verdict.py --tag t2-21 --n-trials 12` |
 | Журнал гипотез: бюджет 20 идей на квартал, `grid_cells` — для screening; хеш-цепочка против перезаписи | `journal/hypotheses.jsonl`, пишет `src/backtest/hypothesis_log.py`; дизайн — `docs/EVALUATE_DESIGN.md` |
-| Рабочая страница стратегии уровней: шаблон + JSON-payload -> HTML (без БД) | `uv run python scripts/situation_levels.py` (шаблон `src/visualization/situation_levels_template.html`, payload `out/situation_levels_data.json`, `--template/--data/--out`) |
+| Рабочая страница стратегии уровней: БД -> причинные уровни -> payload -> HTML | `uv run python scripts/situation_levels.py` (`--tickers/--tf/--bars`, `--no-data` — пересборка из сохранённого payload; шаблон `src/visualization/situation_levels_template.html`, payload `out/situation_levels_data.json`) |
 | Аудит причинности стратегии: префикс-инвариант, исполнение, паритет live/backtest на реальных свечах | `uv run python scripts/check_strategy.py --strategy level_breakout --tf 4h --tickers SBER,VTBR` (код 1 при нарушениях; `--prefixes 0 --parity 0` — полный перебор) |
 | `evaluate`: идея → вердикт с MDE, поправкой на число попыток из журнала и запечатанным OOS (Markdown + JSON) | `uv run python scripts/evaluate.py --strategy dual_ma_crossover_after_testing --hypothesis "..." --tag my-idea-1` |
 | `evaluate` без записи в журнал и без расхода бюджета (smoke) | добавить `--dry-run`; отчёт помечен `NOT RECORDED` |

@@ -73,6 +73,7 @@ class CausalLevel:
     members: int = 1
     break_index: int | None = None
     break_direction: str | None = None
+    member_points: tuple[tuple[int, float], ...] = ()
 
     @property
     def alive(self) -> bool:
@@ -238,6 +239,7 @@ def build_causal_levels(
             members=len(group.members),
             break_index=group.break_index,
             break_direction=group.break_direction,
+            member_points=tuple((index, price) for index, price, _ in group.members),
         )
         for group in groups
     ]

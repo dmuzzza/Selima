@@ -221,6 +221,10 @@ p_selima_v8.1/
 │   │   ├── swings.py                  [C] экстремумы по телам свечей: пивоты со строгим
 │   │   │                                  сравнением по `left`/`right` барам, отсев мелких
 │   │   │                                  ZigZag-порогом, `provisional` у последнего (ADR-041)
+│   │   ├── level_breakout_payload.py [C] payload рабочей страницы уровней: причинные
+│   │   │                                  уровни стратегии (build_causal_levels) + бары,
+│   │   │                                  экстремумы, minor, EMA в формате страницы
+│   │   │                                  (level_breakout_payload.py, ADR-056)
 │   │   ├── situation.py               [C] снимок ситуации: экстремумы по телам (окно 15,
 │   │   │                                  ход 0.8/1.5/2.5%), уровни до первого уверенного
 │   │   │                                  пробоя (0.1/0.3/0.5% от цены линии) и склейка
@@ -296,6 +300,8 @@ p_selima_v8.1/
 │   │                                  фильтры, префикс-инвариант, правило level_stop_tp
 │   ├── test_causality.py         аудит причинности: канарейки look-ahead (следующий бар, объём бара входа, глобальный максимум), исполнение, паритет
 │   ├── test_check_strategy.py    scripts/check_strategy.py: сэмплирование префиксов, три проверки среза
+│   ├── test_level_breakout_payload.py  payload страницы уровней: ключи среза, pts,
+│   │                                  breakP = close пробойного бара, EMA, --no-data
 │   ├── test_situation_levels.py  сборка страницы уровней: подстановка payload, ошибки плейсхолдера/JSON/ключей
 │   ├── test_lookahead_ast.py     AST-префильтр: каждое правило на паттерне и на честном коде, пакет level_breakout — 0 high
 │   ├── test_null_test.py              null-тест: случайные входы, контроль без издержек, вердикты
@@ -381,8 +387,10 @@ p_selima_v8.1/
 │                                          --doji-ratio/--no-patterns/--no-pattern-holidays/
 │                                          --sl-pad-bps/--trade-bars/--no-trades,
 │                                          зоны консолидации отключены — ADR-042…ADR-047),
-│                                          situation_levels.py (рабочая страница уровней: шаблон +
-│                                          payload -> out/situation_levels.html; --template/--data/--out, ADR-056),
+│                                          situation_levels.py (рабочая страница уровней: БД ->
+│                                          причинные уровни стратегии -> payload ->
+│                                          out/situation_levels.html; --tickers/--tf/--bars/--no-data,
+│                                          ADR-056),
 │                                         check_strategy.py (аудит причинности стратегии на реальных свечах:
 │                                         префикс-инвариант, исполнение, паритет live/backtest;
 │                                         --strategy/--tf/--tickers/--bars/--prefixes/--parity, ADR-055),
