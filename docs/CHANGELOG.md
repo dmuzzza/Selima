@@ -26,7 +26,14 @@
   пересобирает страницу из сохранённого payload. `CausalLevel.member_points` хранит
   точки уровня, поэтому в подсказке снова видны все даты участников. TP в JS-модели
   страницы: 1.5/2.5/4.0 по ТФ (как в `docs/SITUATION_STRATEGY.md`).
-  `tests/test_level_breakout_payload.py` (9 тестов), `tests/test_level_breakout.py` +2.
+  `tests/test_level_breakout_payload.py` (7 тестов), `tests/test_level_breakout.py` +2.
+
+- **С рабочей страницы уровней убраны EMA.** Оверлеи EMA 100/150/200 (чекбоксы, легенда,
+  `EMA_STYLE`/`drawEma`, расширение масштаба под EMA) удалены из
+  `situation_levels_template.html`; ключ `ema` больше не пишется в payload
+  (`level_breakout_payload.py`: `serialize_emas`/`EMA_PERIODS` убраны), поэтому
+  `out/situation_levels_data.json` похудел с 1.88 до 1.30 МБ, страница — с 1.95 до 1.36 МБ.
+  Строка легенды про TP приведена к 1.5 / 2.5 / 4%.
 
 ### Added
 

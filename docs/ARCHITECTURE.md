@@ -223,7 +223,7 @@ p_selima_v8.1/
 │   │   │                                  ZigZag-порогом, `provisional` у последнего (ADR-041)
 │   │   ├── level_breakout_payload.py [C] payload рабочей страницы уровней: причинные
 │   │   │                                  уровни стратегии (build_causal_levels) + бары,
-│   │   │                                  экстремумы, minor, EMA в формате страницы
+│   │   │                                  экстремумы, minor в формате страницы
 │   │   │                                  (level_breakout_payload.py, ADR-056)
 │   │   ├── situation.py               [C] снимок ситуации: экстремумы по телам (окно 15,
 │   │   │                                  ход 0.8/1.5/2.5%), уровни до первого уверенного
@@ -239,9 +239,10 @@ p_selima_v8.1/
 │   │   │                                  склейка: сначала ценовая полоса (`_band_span`),
 │   │   │                                  внутри — по времени; пробой между точками рвёт
 │   │   │                                  группу (`_group_time_ordered`, ADR-052, ADR-053)
-│   │   ├── situation_template.html    [C] самодостаточная страница снимка: Canvas + vanilla JS,
 │   │   ├── situation_levels_template.html  [C] рабочая страница уровней: Canvas + JS-модель breakoutTrades,
-│   │   │                                  плейсхолдер __DATA__; payload в out/ (ADR-056)
+│   │   │                                  плейсхолдер __DATA__; payload в out/ (ADR-056);
+│   │   │                                  фильтры тикер/ТФ/только живые, зум, список уровней
+│   │   ├── situation_template.html    [C] самодостаточная страница снимка: Canvas + vanilla JS,
 │   │   │                                  без CDN; фильтры тикер/ТФ/только живые, зум, список
 │   │   │                                  уровней, EMA 100/150/200, хоткеи (ADR-042, ADR-043);
 │   │   │                                  слой зон отключён (ADR-046), по умолчанию включены
@@ -301,7 +302,7 @@ p_selima_v8.1/
 │   ├── test_causality.py         аудит причинности: канарейки look-ahead (следующий бар, объём бара входа, глобальный максимум), исполнение, паритет
 │   ├── test_check_strategy.py    scripts/check_strategy.py: сэмплирование префиксов, три проверки среза
 │   ├── test_level_breakout_payload.py  payload страницы уровней: ключи среза, pts,
-│   │                                  breakP = close пробойного бара, EMA, --no-data
+│   │                                  breakP = close пробойного бара, --no-data
 │   ├── test_situation_levels.py  сборка страницы уровней: подстановка payload, ошибки плейсхолдера/JSON/ключей
 │   ├── test_lookahead_ast.py     AST-префильтр: каждое правило на паттерне и на честном коде, пакет level_breakout — 0 high
 │   ├── test_null_test.py              null-тест: случайные входы, контроль без издержек, вердикты

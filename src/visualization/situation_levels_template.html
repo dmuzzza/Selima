@@ -163,9 +163,6 @@
   .legend .sw.high { background: var(--res); }
   .legend .sw.low { background: var(--sup); }
   .legend .sw.broken { background: repeating-linear-gradient(90deg, var(--broken) 0 4px, transparent 4px 7px); }
-  .legend .sw.ema100 { background: #2f80ed; height: 3px; }
-  .legend .sw.ema150 { background: #f5a623; height: 3px; }
-  .legend .sw.ema200 { background: #ff3b30; height: 4px; }
   .legend .dot-minor {
     width: 6px; height: 6px; border-radius: 50%; display: inline-block;
     margin-right: 6px; vertical-align: middle;
@@ -292,9 +289,6 @@
     <div class="seg" id="tickers" role="group" aria-label="Тикер"></div>
     <div class="seg" id="timeframes" role="group" aria-label="Таймфрейм"></div>
     <label class="check"><input type="checkbox" id="minor-on"> мелкие</label>
-    <label class="check"><input type="checkbox" id="ema100-on" checked> EMA 100</label>
-    <label class="check"><input type="checkbox" id="ema150-on" checked> EMA 150</label>
-    <label class="check"><input type="checkbox" id="ema200-on" checked> EMA 200</label>
     <label class="check"><input type="checkbox" id="alive-only"> только живые</label>
     <button class="ghost" id="all" title="A">Вся история</button>
     <button class="ghost" id="jump-trades" title="T">Сделки</button>
@@ -315,9 +309,6 @@
       <span><i class="sw broken"></i>пробит</span>
       <span><i class="dot-minor"></i>мелкий экстремум</span>
       <span><i class="sw trade"></i>вход → выход (TP 1.5 / 2.5 / 4%, обрезка по встречному уровню)</span>
-      <span><i class="sw ema100"></i>EMA 100</span>
-      <span><i class="sw ema150"></i>EMA 150</span>
-      <span><i class="sw ema200"></i>EMA 200</span>
       <span class="hint" id="params"></span>
     </div>
   </section>
@@ -358,9 +349,6 @@
   const tfBox = document.getElementById("timeframes");
   const aliveOnly = document.getElementById("alive-only");
   const minorOn = document.getElementById("minor-on");
-  const ema100On = document.getElementById("ema100-on");
-  const ema150On = document.getElementById("ema150-on");
-  const ema200On = document.getElementById("ema200-on");
   const tabLevels = document.getElementById("tab-levels");
   const levelsBox = document.getElementById("levels");
   const statsBox = document.getElementById("stats");
@@ -387,9 +375,6 @@
     axis: "#8b95a7",
     cross: "rgba(255,255,255,.28)",
     minor: "#ffffff",
-    ema100: "#2f80ed",
-    ema150: "#f5a623",
-    ema200: "#ff3b30",
     muted: "#5b6270",
   };
 
@@ -412,9 +397,6 @@
     tf: DATA.order.timeframes[0],
     aliveOnly: false,
     minorOn: false,
-    ema100: true,
-    ema150: true,
-    ema200: true,
     side: "levels",
     view: null,
     hover: null,
@@ -495,39 +477,6 @@
     return mult * mag;
   }
 
-  /* ---------- EMA overlays ---------- */
-  const EMA_PERIODS = [100, 150, 200];
-  const EMA_STYLE = {
-    100: { color: COLORS.ema100, width: 1.4 },
-    150: { color: COLORS.ema150, width: 2.0 },
-    200: { color: COLORS.ema200, width: 2.6 },
-  };
-
-  function emaSeries(s, period) {
-    if (!state["ema" + period]) return null;
-    return (s.ema && s.ema[String(period)]) || null;
-  }
-
-  function drawEma(s, L, a, b, lo, hi, period) {
-    const series = emaSeries(s, period);
-    if (!series || !series.v.length) return;
-    const start = Math.max(a, series.o);
-    const end = Math.min(b, series.o + series.v.length - 1);
-    if (start > end) return;
-    const style = EMA_STYLE[period];
-    ctx.strokeStyle = style.color;
-    ctx.lineWidth = style.width;
-    ctx.lineJoin = "round";
-    ctx.beginPath();
-    for (let i = start; i <= end; i++) {
-      const x = xOf(i, L, a, b);
-      const y = yOf(series.v[i - series.o], L, lo, hi);
-      if (i === start) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.stroke();
-  }
-
   /* ---------- drawing ---------- */
   function draw() {
     const s = slice();
@@ -548,17 +497,6 @@
       if (bar[3] < lo) lo = bar[3];
       if (bar[2] > hi) hi = bar[2];
       if (bar[5] > maxVol) maxVol = bar[5];
-    }
-    /* A visible EMA can sit outside the candle range: widen the scale or the
-       line is clipped at the plot edge. */
-    for (const period of EMA_PERIODS) {
-      const series = emaSeries(s, period);
-      if (!series) continue;
-      for (let i = Math.max(a, series.o); i <= b && i < series.o + series.v.length; i++) {
-        const value = series.v[i - series.o];
-        if (value < lo) lo = value;
-        if (value > hi) hi = value;
-      }
     }
     /* Scale follows the candles of the visible window. */
     const pad = (hi - lo) * 0.06 || hi * 0.01 || 1;
@@ -610,12 +548,6 @@
       ctx.fillRect(x - bodyW / 2, y1, bodyW, Math.max(1, y2 - y1));
     }
 
-
-    /* EMA overlays sit above candles, below the levels: a level is the point
-       of the page and must stay readable through the averages. */
-    drawEma(s, L, a, b, lo, hi, 100);
-    drawEma(s, L, a, b, lo, hi, 150);
-    drawEma(s, L, a, b, lo, hi, 200);
 
     /* levels: a horizontal line from the extremum to the confirmed break (or
        to the last bar while alive), dashed once broken, with a price chip. */
@@ -1441,21 +1373,6 @@
   minorOn.addEventListener("change", () => {
     state.minorOn = minorOn.checked;
     renderStats();
-    draw();
-  });
-
-  ema100On.addEventListener("change", () => {
-    state.ema100 = ema100On.checked;
-    draw();
-  });
-
-  ema150On.addEventListener("change", () => {
-    state.ema150 = ema150On.checked;
-    draw();
-  });
-
-  ema200On.addEventListener("change", () => {
-    state.ema200 = ema200On.checked;
     draw();
   });
 

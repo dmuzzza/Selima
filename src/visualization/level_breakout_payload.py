@@ -13,7 +13,6 @@ from collections.abc import Sequence
 from src.backtest.level_breakout import CausalLevel, LevelRules, build_causal_levels
 from src.market_data.models import Candle
 from src.strategies.level_breakout.config import get_default_config
-from src.visualization.adaptive_ma import ema
 from src.visualization.situation import (
     MINOR,
     BodyExtremum,
@@ -22,7 +21,6 @@ from src.visualization.situation import (
     trading_candles,
 )
 
-EMA_PERIODS = (100, 150, 200)
 MINOR_WINDOW = 5
 MINOR_THRESHOLDS: dict[str, float] = {"1h": 0.4, "4h": 0.6, "1d": 1.2}
 FALLBACK_MINOR_PCT = 0.6
@@ -102,27 +100,6 @@ def serialize_levels(
     return rows
 
 
-def serialize_emas(closes: Sequence[float], length: int) -> dict[str, dict]:
-    """period -> {o, v}: the tail of the EMA computed over the whole history.
-
-    The average is warmed up on history before the drawn slice, so the line
-    starts at bar 0 of the slice without a warm-up gap.
-    """
-    payload: dict[str, dict] = {}
-    for period in EMA_PERIODS:
-        line = ema(closes, period)
-        if len(line) < length:
-            continue
-        tail = line[-length:]
-        if any(value is None for value in tail):
-            continue
-        payload[str(period)] = {
-            "o": 0,
-            "v": [round(value, 4) for value in tail if value is not None],
-        }
-    return payload
-
-
 def summarize(
     levels: Sequence[CausalLevel], bars: int, minor: int, anomalous: int
 ) -> dict:
@@ -143,14 +120,9 @@ def build_slice(
     candles: Sequence[Candle],
     *,
     timeframe: str,
-    ema_closes: Sequence[float] | None = None,
     minor_pct: float | None = None,
 ) -> dict:
-    """One timeframe of the payload: bars, levels, context.
-
-    `candles` is the drawn slice; `ema_closes` is the close series of the whole
-    loaded history, used only to warm the EMAs up before the slice.
-    """
+    """One timeframe of the payload: bars, levels, context."""
     rules = rules_for(timeframe)
     levels = build_causal_levels(candles, rules)
     trading, index_map = trading_candles(candles)
@@ -166,12 +138,10 @@ def build_slice(
         ),
         index_map,
     )
-    closes = list(ema_closes) if ema_closes is not None else [c.close for c in candles]
     return {
         "bars": serialize_bars(candles),
         "extrema": serialize_extrema(extrema),
         "minor": serialize_extrema(minor),
         "levels": serialize_levels(levels, candles),
         "summary": summarize(levels, len(candles), len(minor), len(candles) - len(trading)),
-        "ema": serialize_emas(closes, len(candles)),
     }

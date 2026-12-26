@@ -8,11 +8,7 @@ from pathlib import Path
 
 from src.backtest.level_breakout import LevelRules, build_causal_levels
 from src.market_data.models import Candle
-from src.visualization.level_breakout_payload import (
-    build_slice,
-    serialize_emas,
-    serialize_levels,
-)
+from src.visualization.level_breakout_payload import build_slice, serialize_levels
 from src.visualization.situation import find_body_extrema, restore_extrema, trading_candles
 
 START = datetime(2026, 1, 5, 10, 0)
@@ -48,7 +44,7 @@ def breakout_series() -> list[Candle]:
 def test_the_slice_carries_the_keys_the_page_reads() -> None:
     data = build_slice(breakout_series(), timeframe="4h")
 
-    assert set(data) == {"bars", "extrema", "minor", "levels", "summary", "ema"}
+    assert set(data) == {"bars", "extrema", "minor", "levels", "summary"}
     assert len(data["bars"]) == 61
     assert data["bars"][0][0] == int(START.timestamp() * 1000)
 
@@ -111,22 +107,6 @@ def test_extrema_are_the_visual_context_of_the_slice() -> None:
 
     assert len(data["extrema"]) == len(expected)
     assert data["extrema"][0]["i"] == expected[0].index
-
-
-def test_the_ema_is_warmed_up_before_the_slice() -> None:
-    closes = [100.0] * 300 + [100.0 + 0.5 * index for index in range(20)]
-
-    payload = serialize_emas(closes, 20)
-
-    assert payload["100"]["o"] == 0
-    assert len(payload["100"]["v"]) == 20
-    assert payload["100"]["v"][-1] > payload["100"]["v"][0]
-
-
-def test_no_ema_without_enough_history() -> None:
-    payload = serialize_emas([100.0] * 30, 20)
-
-    assert payload == {}, "a 200-bar average cannot be drawn from 30 bars"
 
 
 def test_the_page_is_rebuilt_from_the_saved_payload(tmp_path: Path) -> None:

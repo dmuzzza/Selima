@@ -113,12 +113,7 @@ def build_payload(
             candles = prepare_candles(
                 history.get_candles(figi[ticker], Timeframe(timeframe)), min_bars=1
             )
-            closes = [candle.close for candle in candles]
-            data = build_slice(
-                candles[-bars:],
-                timeframe=timeframe,
-                ema_closes=closes,
-            )
+            data = build_slice(candles[-bars:], timeframe=timeframe)
             by_tf[timeframe] = data
             summary = data["summary"]
             logger.info(
