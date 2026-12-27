@@ -364,7 +364,7 @@ def test_the_exit_policy_of_the_strategy_is_the_rule_not_a_pair() -> None:
     described = strategy("4h").exit_policy.describe()
 
     assert described["mode"] == "by_rule"
-    assert described["rule"]["rule"] == "level_stop_tp"
+    assert described["rule"]["rule"] == "level_split_tp"
     assert "tp_percent" not in described
 
 

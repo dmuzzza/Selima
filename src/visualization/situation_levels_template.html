@@ -222,6 +222,10 @@
   .levels .when { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .levels .tag { font-size: 10.5px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
   .levels .tag.alive { color: var(--accent); border-color: rgba(106,169,255,.35); background: rgba(106,169,255,.08); }
+  /* The trade of a broken zone and how its three parts went (ADR-058). */
+  .levels .trade-note { font-size: 10.5px; margin-top: 2px; font-variant-numeric: tabular-nums; color: var(--muted); }
+  .levels .trade-note.pos { color: #2fbf71; }
+  .levels .trade-note.neg { color: #e5484d; }
   .levels .empty-list { color: var(--muted); padding: 18px 12px; text-align: center; cursor: default; }
   .side-tabs { display: flex; gap: 4px; }
   .side-tabs button {
@@ -645,11 +649,15 @@
       ctx.stroke();
     }
 
-    /* Breakout trades are the last layer: white dots at the entry and at the
-       exit, a thin white line between them, the result written on the middle.
-       Everything is white so the marks read as one shape; only the word keeps
-       the green/red colour, on a translucent white plate. */
-    ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    /* Breakout trades are the last layer (ADR-058). The position goes out in
+       three equal parts, so the marks are the three takes — a thin teal shelf
+       from the entry bar to the bar that took the part, a teal dot with its
+       TP1/TP2/TP3 label — and the staircase of the stop: the entry level after
+       the first take, the lock above it after the second, and the remainder
+       closed by that moved stop. White dots stay for the entry and the last
+       exit, the result is written on the middle of the entry-to-exit line. */
+    const MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.font = "600 10px " + MONO;
     for (const trade of tradesFor(s, state.tf)) {
       if (trade.entryIndex > b || trade.exitIndex < a) continue;
       const closed = trade.kind !== "open";
@@ -657,6 +665,67 @@
       const yEntry = yOf(trade.entry, L, lo, hi);
       const xExit = xOf(trade.exitIndex, L, a, b);
       const yExit = yOf(trade.exitPrice, L, lo, hi);
+      const xAt = (index) => xOf(index, L, a, b);
+      const yAt = (price) => yOf(price, L, lo, hi);
+      const roomy = Math.abs(xExit - xEntry) > 70;
+
+      /* The stop staircase: the level in force between two events, joined by
+         a vertical step on the bar that moved it. */
+      const legs = [];
+      let from = trade.entryIndex;
+      let level = trade.stop;
+      for (const part of trade.parts) {
+        legs.push([from, part.index, level]);
+        from = part.index;
+        if (part.stopAfter != null) level = part.stopAfter;
+      }
+      if (!closed) legs.push([from, trade.exitIndex, level]);
+      ctx.strokeStyle = "rgba(240,101,107,.55)";
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      let started = false;
+      for (const [i0, i1, stopLevel] of legs) {
+        if (i1 < a || i0 > b) continue;
+        const y = yAt(stopLevel);
+        const x0 = xAt(Math.max(i0, a));
+        const x1 = xAt(Math.min(i1, b));
+        if (started) ctx.lineTo(x0, y); else { ctx.moveTo(x0, y); started = true; }
+        ctx.lineTo(x1, y);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      /* The takes: shelf from the entry bar to the bar of the part, then the
+         dot on the level that was reached. */
+      ctx.strokeStyle = "rgba(36,160,177,.38)";
+      ctx.beginPath();
+      for (const part of trade.parts) {
+        if (part.kind !== "TP" || part.index < a || trade.entryIndex > b) continue;
+        const y = yAt(part.price);
+        ctx.moveTo(xEntry, y);
+        ctx.lineTo(xAt(part.index), y);
+      }
+      ctx.stroke();
+      for (const part of trade.parts) {
+        if (part.kind !== "TP" || part.index < a || part.index > b) continue;
+        const x = xAt(part.index);
+        const y = yAt(part.price);
+        ctx.beginPath();
+        ctx.arc(x, y, 2.8, 0, Math.PI * 2);
+        ctx.fillStyle = COLORS.up;
+        ctx.fill();
+        ctx.strokeStyle = "rgba(8,10,14,.85)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        if (!roomy) continue;
+        ctx.font = "600 9px " + MONO;
+        ctx.fillStyle = COLORS.up;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "bottom";
+        ctx.fillText(part.label, x + 5, y - 4);
+        ctx.font = "600 10px " + MONO;
+      }
 
       if (closed) {
         ctx.strokeStyle = "rgba(255,255,255,.85)";
@@ -752,13 +821,16 @@
       if (trade.entryIndex === state.hover.i) {
         tip.innerHTML += '<div class="row pat"><span>вход</span><span>' +
           (trade.long ? "лонг " : "шорт ") + price(trade.entry) +
-          " · SL " + price(trade.stop) + " · TP " + price(trade.take) + "</span></div>";
+          " · SL " + price(trade.stop) + " · TP " + trade.takes.map(price).join(" / ") +
+          "</span></div>";
       }
-      if (trade.exitIndex === state.hover.i && trade.kind !== "open") {
-        tip.innerHTML += '<div class="row pat"><span>выход</span><span style="color:' +
-          (trade.kind === "TP" ? COLORS.sup : COLORS.res) + '">' + trade.kind + " " +
-          price(trade.exitPrice) + " · " + (trade.resultPct > 0 ? "+" : "") +
-          trade.resultPct.toFixed(2) + "%</span></div>";
+      for (const part of trade.parts) {
+        if (part.index !== state.hover.i) continue;
+        const share = Math.round(part.fraction * 100);
+        tip.innerHTML += '<div class="row pat"><span>' + part.label + '</span><span style="color:' +
+          (part.kind === "TP" ? COLORS.sup : COLORS.res) + '">' + price(part.price) +
+          " · " + share + "% · " + (part.resultPct > 0 ? "+" : "") +
+          part.resultPct.toFixed(2) + "%</span></div>";
       }
     }
     tip.hidden = false;
@@ -791,6 +863,12 @@
      unknown (ADR-012). */
   const TP_BY_TF = { "1h": 1.5, "4h": 2.5, "1d": 4.0 };
   const TP_FALLBACK = 2.5;
+  /* Split takes (ADR-058): the position goes out in equal parts, each with its
+     own take at an equal step of the target; the stop moves after the first
+     take to the entry fill and after the second one by this percent. */
+  const TP_PARTS = 3;
+  const STOP_LOCK_BY_TF = { "1h": 0.3, "4h": 0.5, "1d": 1.0 };
+  const STOP_LOCK_FALLBACK = 0.5;
   const SL_PAD_BPS = 10.0;
   /* Chasing filter: if the entry open has already jumped more than this percent
      away from the breakout bar's close, the trade is skipped. Entering there
@@ -937,7 +1015,6 @@
       const stop = long ? far - pad : far + pad;
       const entry = bars[entryIndex][1];
       if (long ? entry <= stop : entry >= stop) continue;
-      let take = long ? entry * (1 + tpPct / 100) : entry * (1 - tpPct / 100);
       /* Counter-level check: the level must have been formed before the entry
          and still be alive at the entry. A level within COUNTER_LEVEL_PCT of
          the entry (ahead or behind) means the entry sits on the wall itself
@@ -966,54 +1043,115 @@
         skippedLevel += 1;
         continue;
       }
-      if (cap !== null) {
-        take = long ? Math.min(take, cap) : Math.max(take, cap);
+      /* Split takes (ADR-058): equal steps of the target, each capped by a live
+         counter level. The same ladder the engine's `level_split_tp` builds. */
+      const takes = [];
+      for (let step = 1; step <= TP_PARTS; step += 1) {
+        const percent = (tpPct * step) / TP_PARTS;
+        let level = long ? entry * (1 + percent / 100) : entry * (1 - percent / 100);
+        if (cap !== null) level = long ? Math.min(level, cap) : Math.max(level, cap);
+        takes.push(level);
       }
-      let exitIndex = null;
-      let exitPrice = null;
-      let kind = "open";
-      for (let i = entryIndex + 1; i < bars.length; i++) {
-        const bar = bars[i];
-        if (long) {
-          if (bar[3] <= stop) { exitIndex = i; exitPrice = stop; kind = "SL"; break; }
-          if (bar[2] >= take) { exitIndex = i; exitPrice = take; kind = "TP"; break; }
-        } else {
-          if (bar[2] >= stop) { exitIndex = i; exitPrice = stop; kind = "SL"; break; }
-          if (bar[3] <= take) { exitIndex = i; exitPrice = take; kind = "TP"; break; }
-        }
-      }
-      if (exitIndex === null) {
-        exitIndex = bars.length - 1;
-        exitPrice = bars[exitIndex][4];
-      }
-      busyUntil = exitIndex;
+      const lockPct = STOP_LOCK_BY_TF[tf] ?? STOP_LOCK_FALLBACK;
       const sign = long ? 1 : -1;
       /* Costs change execution prices, never the levels: entry and SL are
          market orders (half spread + slippage against the trader), TP is a
          limit order and pays nothing (ADR-016). */
       const entryFill = entry * (1 + half * sign);
-      const exitFill = kind === "TP" ? exitPrice : exitPrice * (1 - half * sign);
-      const resultPct = ((exitFill - entryFill) / entryFill) * 100 * sign;
-      const gross = (NOTIONAL * resultPct) / 100;
-      const openFee = (NOTIONAL * COMMISSION_PCT) / 100;
-      const closeFee = kind === "open" ? 0 : (NOTIONAL * (exitFill / entryFill) * COMMISSION_PCT) / 100;
-      /* Margin: a short is a securities loan and pays the tariff on the whole
-         notional; a long is covered by its own funds and pays 0 (ADR-018). */
-      const nights = kind === "open" ? 0 : marginNights(bars[entryIndex][0], bars[exitIndex][0], tf);
-      const borrowed = long ? 0 : NOTIONAL;
-      const margin = kind === "open" ? 0 : dailyMarginFee(borrowed) * nights;
-      const commission = openFee + closeFee;
-      const net = kind === "open" ? 0 : gross - commission - margin;
+      let stopLevel = stop;
+      let left = 1;
+      let taken = 0;
+      const parts = [];
+      let exitIndex = null;
+      for (let i = entryIndex + 1; i < bars.length; i += 1) {
+        const bar = bars[i];
+        /* The stop that stood at the bar open wins over the takes of this bar
+           (ADR-012): a bar that reaches it closes the remainder at once. A stop
+           moved by a take starts working on the next bar, not inside this one. */
+        const hitStop = long ? bar[3] <= stopLevel : bar[2] >= stopLevel;
+        if (hitStop) {
+          const gapped = long ? bar[1] <= stopLevel : bar[1] >= stopLevel;
+          parts.push({
+            index: i,
+            price: gapped ? bar[1] : stopLevel,
+            kind: "SL",
+            reason: gapped ? "GAP" : "SL",
+            fraction: left,
+            label: "SL",
+          });
+          left = 0;
+          exitIndex = i;
+          break;
+        }
+        for (let t = taken; t < takes.length; t += 1) {
+          const reached = long ? bar[2] >= takes[t] : bar[3] <= takes[t];
+          if (!reached) break;
+          const gapped = long ? bar[1] >= takes[t] : bar[1] <= takes[t];
+          const fraction = t === takes.length - 1 ? left : 1 / takes.length;
+          left -= fraction;
+          parts.push({
+            index: i,
+            price: gapped ? bar[1] : takes[t],
+            kind: "TP",
+            reason: gapped ? "GAP" : "TP",
+            fraction,
+            label: "TP" + (t + 1),
+          });
+          if (t === 0) stopLevel = entryFill;
+          else if (t === 1) {
+            stopLevel = long ? entryFill * (1 + lockPct / 100) : entryFill * (1 - lockPct / 100);
+          }
+          parts[parts.length - 1].stopAfter = stopLevel;
+          taken = t + 1;
+        }
+        if (left <= 1e-9) { exitIndex = i; break; }
+      }
+      const closed = exitIndex !== null;
+      if (!closed) exitIndex = bars.length - 1;
+      busyUntil = exitIndex;
+      const kind = closed ? parts[parts.length - 1].kind : "open";
+      /* Money by parts: the open fee is charged once for the whole position,
+         each part pays its own close fee, and the margin runs on what was still
+         borrowed each night (a long is covered by its own funds, ADR-018). */
+      let gross = 0;
+      let resultPct = 0;
+      let commission = 0;
+      let margin = 0;
+      let nights = 0;
+      if (closed) {
+        commission = (NOTIONAL * COMMISSION_PCT) / 100;
+        let outstanding = NOTIONAL;
+        let previousTime = bars[entryIndex][0];
+        for (const part of parts) {
+          const partNotional = NOTIONAL * part.fraction;
+          const exitFill = part.kind === "TP" ? part.price : part.price * (1 - half * sign);
+          part.exitFill = exitFill;
+          part.resultPct = ((exitFill - entryFill) / entryFill) * 100 * sign;
+          part.net = (partNotional * part.resultPct) / 100;
+          gross += part.net;
+          resultPct += part.resultPct * part.fraction;
+          commission += (partNotional * (exitFill / entryFill) * COMMISSION_PCT) / 100;
+          const partNights = marginNights(previousTime, bars[part.index][0], tf);
+          nights += partNights;
+          margin += dailyMarginFee(long ? 0 : outstanding) * partNights;
+          outstanding -= partNotional;
+          previousTime = bars[part.index][0];
+        }
+      }
+      const net = closed ? gross - commission - margin : 0;
+      const last = closed ? parts[parts.length - 1] : null;
       trades.push({
         long,
         entryIndex,
         entry,
         entryFill,
         stop,
-        take,
+        take: takes[takes.length - 1],
+        takes,
+        parts,
         exitIndex,
-        exitPrice,
-        exitFill,
+        exitPrice: last ? last.price : bars[exitIndex][4],
+        exitFill: last ? last.exitFill : bars[exitIndex][4],
         kind,
         resultPct,
         gross,
@@ -1058,11 +1196,22 @@
     const commission = closed.reduce((acc, trade) => acc + trade.commission, 0);
     const margin = closed.reduce((acc, trade) => acc + trade.margin, 0);
     const net = closed.reduce((acc, trade) => acc + trade.net, 0);
+    /* How far the split takes went (ADR-058): a take counts when the bar
+       reached it, so the three counters show the shape of the ladder. */
+    const takes = [0, 0, 0];
+    for (const trade of trades) {
+      for (const part of trade.parts) {
+        if (part.kind !== "TP") continue;
+        const step = Number(part.label.slice(2)) - 1;
+        if (step >= 0 && step < takes.length) takes[step] += 1;
+      }
+    }
     return {
       trades: trades.length,
       closed: closed.length,
       tp,
       sl,
+      takes,
       open: trades.length - closed.length,
       wins,
       winRate: closed.length ? (wins / closed.length) * 100 : 0,
@@ -1100,8 +1249,14 @@
      built from the same trade lists the chart draws. */
   const REPORT_COLUMNS = [
     "Тикер", "ТФ", "TP", "Сделок", "Пропущ. гэп", "Пропущ. ур.", "TP", "SL",
-    "Открыто", "Win", "Валовая", "Комиссия", "Маржа", "Чистая", "Баланс",
+    "TP 1/2/3", "Открыто", "Win", "Валовая", "Комиссия", "Маржа", "Чистая", "Баланс",
   ];
+
+  /* The ladder of the split takes in one short form: how many trades reached
+     the first, the second and the third take (ADR-058). */
+  function takesText(takes) {
+    return takes.some((n) => n > 0) ? takes.join("/") : "—";
+  }
 
   function reportRows() {
     const rows = [];
@@ -1122,7 +1277,7 @@
 
   function reportTotals(rows) {
     const total = {
-      trades: 0, tp: 0, sl: 0, open: 0, wins: 0, closed: 0,
+      trades: 0, tp: 0, sl: 0, takes: [0, 0, 0], open: 0, wins: 0, closed: 0,
       gross: 0, commission: 0, margin: 0, net: 0, balance: 0, skippedGap: 0, skippedLevel: 0,
     };
     for (const row of rows) {
@@ -1131,6 +1286,7 @@
       total.trades += ts.trades;
       total.tp += ts.tp;
       total.sl += ts.sl;
+      for (let k = 0; k < total.takes.length; k += 1) total.takes[k] += ts.takes[k];
       total.open += ts.open;
       total.wins += ts.wins;
       total.closed += ts.closed;
@@ -1186,6 +1342,7 @@
         cell(ts.skippedLevel ? String(ts.skippedLevel) : "—"),
         cell(String(ts.tp)),
         cell(String(ts.sl)),
+        cell(takesText(ts.takes)),
         cell(ts.open ? String(ts.open) : "—"),
         cell(ts.closed ? ts.winRate.toFixed(1) + "%" : "—"),
         cell(money(ts.gross), signClass(ts.gross)),
@@ -1207,6 +1364,7 @@
       cell(total.skippedLevel ? String(total.skippedLevel) : "—"),
       cell(String(total.tp)),
       cell(String(total.sl)),
+      cell(takesText(total.takes)),
       cell(total.open ? String(total.open) : "—"),
       cell(total.closed ? total.winRate.toFixed(1) + "%" : "—"),
       cell(money(total.gross), signClass(total.gross)),
@@ -1282,6 +1440,7 @@
       items.push(["Win Rate", ts.winRate.toFixed(1) + "%"]);
       items.push(["TP", ts.tp, "sup"]);
       items.push(["SL", ts.sl, "res"]);
+      items.push(["TP 1/2/3", takesText(ts.takes)]);
       if (ts.open) items.push(["Открыто", ts.open]);
       items.push(["Чистыми", money(ts.net)]);
       items.push(["Баланс", money(ts.balance)]);
@@ -1296,7 +1455,9 @@
     /* The payload describes patterns and test TP/SL too; this page keeps only
        the horizontal levels, so the hint is rewritten instead of copied. */
     paramsBox.textContent =
-      "уровни: экстремумы по телам · близкие уровни одного вида — одна зона · пробой зоны по её границе";
+      "уровни: экстремумы по телам · близкие уровни одного вида — одна зона · пробой зоны по её границе" +
+      " · тейк в три равные части · стоп: вход после TP1, плюс " +
+      (STOP_LOCK_BY_TF[state.tf] ?? STOP_LOCK_FALLBACK) + "% после TP2";
   }
 
   function renderLevels() {
@@ -1345,6 +1506,23 @@
         when.textContent = kindLabel + " · " + first;
       }
       main.append(p, when);
+      /* The trade that the broken zone produced, with its parts in order:
+         TP1 TP2 SL means the first two takes were booked and the stop closed
+         the remainder (ADR-058). */
+      if (!alive && s && s.bars.length) {
+        const trade = tradesFor(s, state.tf).find((t) => t.entryIndex === lv.breakI + 1);
+        if (trade) {
+          const note = document.createElement("div");
+          const open = trade.kind === "open";
+          note.className = "trade-note" + (open ? "" : trade.net > 0 ? " pos" : " neg");
+          const share = trade.parts.map((part) => part.label).join(" ");
+          note.textContent = open
+            ? "сделка открыта" + (share ? " · " + share : "")
+            : "сделка " + (trade.resultPct > 0 ? "+" : "") + trade.resultPct.toFixed(2) + "%" +
+              (share ? " · " + share : "");
+          main.append(note);
+        }
+      }
       li.append(mark, main);
       const tag = document.createElement("span");
       tag.className = "tag" + (alive ? " alive" : "");

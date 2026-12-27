@@ -63,9 +63,9 @@
     "level_breakout": {
       "mode": "by_rule",
       "by_timeframe": {
-        "1h": { "rule": "level_stop_tp" },
-        "4h": { "rule": "level_stop_tp" },
-        "1d": { "rule": "level_stop_tp" }
+        "1h": { "rule": "level_split_tp" },
+        "4h": { "rule": "level_split_tp" },
+        "1d": { "rule": "level_split_tp" }
       }
     }
   }

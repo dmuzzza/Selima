@@ -126,6 +126,10 @@ class LevelBreakoutStrategy(BaseStrategy):
         self.take_percent = float(self.config["take_profit_percent"]) * float(
             self.config.get("tp_multiplier", 1.0)
         )
+        # Split takes (ADR-058): the position goes out in equal parts, each with
+        # its own take at an equal step of the target.
+        self.tp_parts = int(self.config.get("tp_parts", 1))
+        self.stop_lock_pct = float(self.config.get("stop_lock_pct", 0.0))
         self.gap_max_pct = float(self.config["gap_max_pct"])
         self.counter_level_pct = float(self.config["counter_level_pct"])
 
@@ -214,6 +218,13 @@ class LevelBreakoutStrategy(BaseStrategy):
             "stop_price": stop_price,
             "tp_percent": self.take_percent,
             "tp_cap": cap,
+            # The take ladder and the stop lock after the second take: both are
+            # known at the signal close, so the exit rule needs no future data.
+            "tp_percents": [
+                round(self.take_percent * (step + 1) / self.tp_parts, 6)
+                for step in range(self.tp_parts)
+            ],
+            "stop_lock_pct": self.stop_lock_pct,
         }
         if band.zone_index is not None:
             metadata["zone_index"] = band.zone_index

@@ -25,11 +25,15 @@ import logging
 import math
 import statistics
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import ClassVar, Dict, List, Optional
 
-from config.commissions import calculate_trade_commissions
+from config.commissions import (
+    calculate_margin_fee,
+    calculate_trade_commissions,
+    margin_nights,
+)
 from src.backtest.exit_policy import resolve_exit_policy
 from src.market_data.models import Candle
 from src.market_data.preparation import prepare_candles
@@ -59,6 +63,19 @@ class Signal:
 
     def __repr__(self):
         return f"Signal({self.signal_type} @ idx={self.candle_index}, price={self.price:.2f})"
+
+
+@dataclass(frozen=True)
+class PartialExit:
+    """One closed part of a position: price, order type, reason, share (ADR-058)."""
+
+    index: int
+    time: datetime
+    raw_price: float
+    price: float
+    exit_type: str  # "TP" | "SL" | "TIME"
+    reason: str  # "TP" | "GAP" | "SL" | "TIME"
+    fraction: float  # доля первоначальной позиции
 
 
 @dataclass
@@ -117,6 +134,19 @@ class Trade:
 
     # Название паттерна (для candle_patterns и др. стратегий)
     pattern_name: Optional[str] = None
+
+    # Частичные выходы (ADR-058): лестница тейков и стопы после них, плюс
+    # уже закрытые части. Пустой `partials` — сделка закрыта одним выходом.
+    tp_levels: tuple[float, ...] = ()
+    stop_after: tuple[float, ...] = ()
+    partials: list["PartialExit"] = field(default_factory=list)
+
+    @property
+    def closed_fraction(self) -> float:
+        """Какая доля первоначальной позиции уже закрыта."""
+        if not self.partials:
+            return 1.0 if self.exit_price is not None else 0.0
+        return sum(part.fraction for part in self.partials)
 
     def is_open(self) -> bool:
         """Открыта ли сделка?"""
@@ -765,6 +795,10 @@ class BaseStrategy(ABC):
         if trade.exit_price is None:
             return
 
+        if trade.partials:
+            self._calculate_split_pnl(trade, current_balance)
+            return
+
         self._calculate_commissions(trade, own_funds=current_balance)
 
         direction = 1.0 if trade.is_long() else -1.0
@@ -792,6 +826,73 @@ class BaseStrategy(ABC):
         trade.pnl_net = pnl_net
         trade.pnl_percent = pnl_percent_net  # ✅ Используем net для метрик
         trade.pnl_abs = pnl_net
+
+    def _calculate_split_pnl(self, trade: Trade, current_balance: float) -> None:
+        """PnL of a position closed in parts (ADR-058).
+
+        The open fee is charged once on the whole position, the close fee on
+        each part's notional, and the margin on what was still borrowed each
+        night. The trade result is the sum of its parts: a trade that booked two
+        takes and then stopped out on the remainder is still a winner when the
+        sum is above zero.
+        """
+        direction = 1.0 if trade.is_long() else -1.0
+        mode = self.config.get("commission_mode")
+        raw_entry = (
+            trade.raw_entry_price if trade.raw_entry_price is not None else trade.entry_price
+        )
+
+        open_fee = calculate_trade_commissions(
+            quantity=trade.quantity,
+            entry_price=trade.entry_price,
+            exit_price=None,
+            entry_time=trade.entry_time,
+            exit_time=None,
+            is_long=trade.is_long(),
+            own_funds=current_balance,
+            mode=mode,
+        ).open
+
+        close_fee = 0.0
+        gross = 0.0
+        pnl_price = 0.0
+        margin = 0.0
+        outstanding = trade.quantity
+        previous_time = trade.entry_time
+        for part in trade.partials:
+            notional = trade.quantity * part.fraction
+            close_fee += calculate_trade_commissions(
+                quantity=notional,
+                entry_price=trade.entry_price,
+                exit_price=part.price,
+                entry_time=trade.entry_time,
+                exit_time=None,
+                is_long=trade.is_long(),
+                own_funds=current_balance,
+                mode=mode,
+            ).close
+            nights = margin_nights(previous_time, part.time)
+            margin += calculate_margin_fee(
+                outstanding, current_balance, nights, is_short=not trade.is_long()
+            )
+            gross += (
+                notional / trade.entry_price * (part.price - trade.entry_price) * direction
+            )
+            pnl_price += notional / raw_entry * (part.raw_price - raw_entry) * direction
+            outstanding -= notional
+            previous_time = part.time
+
+        trade.commission_open = open_fee
+        trade.commission_close = close_fee
+        trade.commission_margin = margin
+        trade.commission_total = open_fee + close_fee + margin
+        trade.pnl_price = pnl_price
+        trade.pnl_after_market_costs = gross
+        trade.market_cost = gross - pnl_price
+        trade.pnl_gross = gross
+        trade.pnl_net = gross - trade.commission_total
+        trade.pnl_percent = (trade.pnl_net / trade.quantity) * 100
+        trade.pnl_abs = trade.pnl_net
 
     
     # ═══════════════════════════════════════════════════════════

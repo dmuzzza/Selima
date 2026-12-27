@@ -30,10 +30,16 @@
     "stop_bps": 10.0,
     "stop_base": "level_price",
     "tp_multiplier": 1.0,
+    "tp_parts": 3,
     "tp_percent_by_timeframe": {
       "1h": 1.5,
       "4h": 2.5,
       "1d": 4.0
+    },
+    "stop_lock_by_timeframe": {
+      "1h": 0.3,
+      "4h": 0.5,
+      "1d": 1.0
     }
   },
   "filters": {

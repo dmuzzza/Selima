@@ -52,6 +52,16 @@ def get_default_config(timeframe: str, path: str | None = None) -> dict:
     )
     if isinstance(tp_value, bool) or not isinstance(tp_value, (int, float)):
         raise LevelBreakoutConfigError(f"exits.tp_percent_by_timeframe.{timeframe}: expected a number")
+    lock_value = _lookup(
+        exits.get("stop_lock_by_timeframe") or {}, timeframe, name="stop lock", path=path
+    )
+    if isinstance(lock_value, bool) or not isinstance(lock_value, (int, float)):
+        raise LevelBreakoutConfigError(
+            f"exits.stop_lock_by_timeframe.{timeframe}: expected a number"
+        )
+    parts = exits.get("tp_parts", 1)
+    if isinstance(parts, bool) or not isinstance(parts, int) or parts < 1:
+        raise LevelBreakoutConfigError(f"exits.tp_parts: expected a positive integer, got {parts!r}")
     return {
         # Portfolio
         "initial_balance": float(position.get("initial_balance", 100_000.0)),
@@ -69,6 +79,11 @@ def get_default_config(timeframe: str, path: str | None = None) -> dict:
         "stop_bps": float(exits.get("stop_bps", 10.0)),
         "take_profit_percent": float(tp_value),
         "tp_multiplier": float(exits.get("tp_multiplier", 1.0)),
+        # Split takes (ADR-058): `tp_parts` equal parts with takes at
+        # `tp_parts` equal steps of the target, and the stop lock after the
+        # second take as a percent of the entry fill.
+        "tp_parts": parts,
+        "stop_lock_pct": float(lock_value),
         # Filters
         "gap_max_pct": float(filters.get("gap_max_pct", 1.0)),
         "counter_level_pct": float(filters.get("counter_level_pct", 0.5)),

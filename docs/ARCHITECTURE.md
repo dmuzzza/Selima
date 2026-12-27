@@ -104,7 +104,9 @@ p_selima_v8.1/
 │   │   └── candle_loader.py           загрузка свечей (вспомогательный)
 │   │
 │   ├── strategies/                    [C]
-│   │   ├── base_strategy.py           BaseStrategy, Signal, Trade, StrategyStats + PnL/комиссии/MFE/MAE
+│   │   ├── base_strategy.py           BaseStrategy, Signal, Trade, StrategyStats + PnL/комиссии/MFE/MAE;
+│   │   │                                  PartialExit, Trade.partials/closed_fraction и
+│   │   │                                  `_calculate_split_pnl` — PnL и комиссии по долям (ADR-058)
 │   │   ├── strategy_registry.py       `@register_strategy` + ленивое автообнаружение пакетов (ADR-014)
 │   │   ├── strategy_factory.py        StrategyFactory.create(code, timeframe, config, debug)
 │   │   ├── indicators_builder.py      SMA/EMA/MA Adaptive/RSI/MACD/BB/ATR/Stochastic
@@ -161,13 +163,20 @@ p_selima_v8.1/
 │   ├── backtest/
 │   │   ├── simulator.py               [C] TradeSimulator, SizingRules — единый цикл TP/SL
 │   │   │                                  (SL-first, гэпы по open, exit_time = конец бара,
-│   │   │                                   уровни от сырого open, ADR-012/ADR-017)
+│   │   │                                  уровни от сырого open, ADR-012/ADR-017);
+│   │   │                                  частичные выходы: `_apply_fill` пишет PartialExit и
+│   │   │                                  средневзвешенный выход на последней части,
+│   │   │                                  `_try_entry` кладёт ExitPlan правила в Trade (ADR-058)
 │   │   ├── exit_policy.py             [C] ExitPolicy (протокол) + PercentExitPolicy, резолв
 │   │   │                                  TP/SL из config/tp_sl.json, MissingExitPolicyError (ADR-019);
 │   │   │                                  ByRuleExitPolicy — режим by_rule без процентов (ADR-038)
 │   │   ├── exit_rules.py              [C] BarExitRule + TimeStopExitRule: выход по времени и
 │   │   │                                  стоп по закрытию с исполнением на следующем открытии
-│   │   │                                  (H2a, ADR-038); exit_rule=None — прежний путь TP/SL
+│   │   │                                  (H2a, ADR-038); exit_rule=None — прежний путь TP/SL;
+│   │   │                                  ExitFill.fraction/ExitPlan, LevelSplitTakeRule
+│   │   │                                  (`level_split_tp`): три равные части, тейки — равные
+│   │   │                                  шаги от входа, стоп в безубыток после TP1 и в плюс
+│   │   │                                  после TP2, стоп закрывает только остаток (ADR-058)
 │   │   ├── costs.py                   [C] CostModel: спред (½ на сторону), проскальзывание,
 │   │   │                                  tp_penalty (чувствительность), метки GROSS/NET (ADR-016)
 │   │   ├── dividends.py               [C] дивидендный календарь: отсечка по `last_buy_date` и режиму
@@ -246,6 +255,8 @@ p_selima_v8.1/
 │   │   │                                  плейсхолдер __DATA__; payload в out/ (ADR-056);
 │   │   │                                  зона — полупрозрачный бирюзовый прямоугольник
 │   │   │                                  [lo, hi], одиночный уровень — линия (ADR-057);
+│   │   │                                  тейк в три равные части: полки и подписи TP1/TP2/TP3,
+│   │   │                                  ступенька стопа, части в списке и отчёте (ADR-058);
 │   │   │                                  фильтры тикер/ТФ/только живые, зум, список уровней
 │   │   ├── situation_template.html    [C] самодостаточная страница снимка: Canvas + vanilla JS,
 │   │   │                                  без CDN; фильтры тикер/ТФ/только живые, зум, список
@@ -305,6 +316,9 @@ p_selima_v8.1/
 │   ├── test_level_breakout.py         стратегия уровней: причинная сборка,
 │   │                                  зоны (один сигнал, стоп за границей, префикс-инвариант),
 │   │                                  фильтры, префикс-инвариант, правило level_stop_tp
+│   ├── test_level_split_tp.py         сплит-тейк (ADR-058): лестница от входа, встречный
+│   │                                  уровень, доли и переносы стопа, стоп первым в баре,
+│   │                                  open-fee один раз, префикс-инвариант частей, аудит
 │   ├── test_causality.py         аудит причинности: канарейки look-ahead (следующий бар, объём бара входа, глобальный максимум), исполнение, паритет
 │   ├── test_check_strategy.py    scripts/check_strategy.py: сэмплирование префиксов, три проверки среза
 │   ├── test_level_breakout_payload.py  payload страницы уровней: ключи среза (в т.ч. zones),

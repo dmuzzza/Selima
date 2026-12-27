@@ -35,7 +35,7 @@ from src.backtest.costs import ZERO_COSTS, CostModel
 from src.backtest.exit_policy import ExitPolicy
 from src.backtest.exit_rules import BarExitRule, ExitFill
 from src.market_data.models import Candle
-from src.strategies.base_strategy import Signal, Trade
+from src.strategies.base_strategy import PartialExit, Signal, Trade
 
 # entry_filter(candle_index, candle, signal) -> True to allow the entry
 EntryFilter = Callable[[int, Candle, Signal], bool]
@@ -146,18 +146,23 @@ class TradeSimulator:
     def _try_rule_exit(
         self, trade: Trade, candles: list[Candle], candle_idx: int, balance: float
     ) -> bool:
-        """Close the trade when the bar-level rule says so.
+        """Close the trade (or a part of it) when the bar-level rule says so.
 
         Runs before `_try_exit`: a rule-based strategy has no meaningful TP/SL
-        levels, and `_try_exit` would find nothing to touch anyway.
+        levels, and `_try_exit` would find nothing to touch anyway. A rule may
+        return several fills on one bar (a split take), and the trade stays open
+        until the last part is closed.
         """
         if self.exit_rule is None:
             return False
-        fill = self.exit_rule.check(trade, candles, candle_idx, self.bar_duration)
-        if fill is None:
+        fills = self.exit_rule.check(trade, candles, candle_idx, self.bar_duration)
+        if not fills:
             return False
 
-        self._apply_fill(trade, fill, candle_idx, balance)
+        for fill in fills:
+            self._apply_fill(trade, fill, candle_idx, balance)
+        if trade.closed_fraction < 1.0 - 1e-9:
+            return False
         if self.debug and self.logger:
             self.logger.debug(f"→ {trade} | Balance: {balance + (trade.pnl_abs or 0.0):.2f}")
         return True
@@ -165,14 +170,44 @@ class TradeSimulator:
     def _apply_fill(
         self, trade: Trade, fill: ExitFill, candle_idx: int, balance: float
     ) -> None:
-        """Record one exit fill: costs on the fill, raw price kept for auditing."""
+        """Record one exit fill: costs on the fill, raw price kept for auditing.
+
+        A fill that closes the whole position (the default `fraction = 1.0`)
+        takes the plain path: the trade gets its exit fields and PnL. A partial
+        fill only appends a `PartialExit`; the exit fields are written when the
+        last part closes, so `is_open()` stays true while a part is still on.
+        """
         fill_price = self.costs.exit_price(fill.price, trade.is_long(), fill.exit_type)
+        if fill.fraction >= 1.0 - 1e-9 and not trade.partials:
+            trade.exit_time = fill.time
+            trade.exit_index = candle_idx
+            trade.raw_exit_price = fill.price
+            trade.exit_price = fill_price
+            trade.exit_type = fill.exit_type
+            trade.exit_reason = fill.reason
+            self.on_close(trade, balance)
+            return
+
+        trade.partials.append(
+            PartialExit(
+                index=candle_idx,
+                time=fill.time,
+                raw_price=fill.price,
+                price=fill_price,
+                exit_type=fill.exit_type,
+                reason=fill.reason,
+                fraction=fill.fraction,
+            )
+        )
+        if trade.closed_fraction < 1.0 - 1e-9:
+            return
+        closed = sum(part.fraction for part in trade.partials)
         trade.exit_time = fill.time
         trade.exit_index = candle_idx
-        trade.raw_exit_price = fill.price
-        trade.exit_price = fill_price
         trade.exit_type = fill.exit_type
         trade.exit_reason = fill.reason
+        trade.raw_exit_price = sum(p.raw_price * p.fraction for p in trade.partials) / closed
+        trade.exit_price = sum(p.price * p.fraction for p in trade.partials) / closed
         self.on_close(trade, balance)
 
     def _try_exit(self, trade: Trade, candle: Candle, candle_idx: int, balance: float) -> bool:
@@ -295,6 +330,15 @@ class TradeSimulator:
                 quantity=position_size,
                 raw_entry_price=candle.open,
             )
+
+            # A split-take rule brings a plan: the take ladder built from the
+            # raw open and the stops that follow each take, built from the real
+            # fill price. It travels on the trade, never on the rule (ADR-058).
+            planner = getattr(self.exit_rule, "entry_plan", None)
+            if planner is not None:
+                plan = planner(candle.open, entry_price, is_long, signal)
+                trade.tp_levels = plan.tp_levels
+                trade.stop_after = plan.stop_after
 
             if self.debug and self.logger:
                 self.logger.debug(

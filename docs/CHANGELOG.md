@@ -45,6 +45,24 @@
 
 ### Added
 
+- **Тейк в три равные части и перенос стопа (ADR-058).** Позиция закрывается
+  тремя равными долями на равных шагах от цены входа (при TP 1.5% — 0.5 / 1.0 /
+  1.5%), стоп после TP1 уходит в безубыток по цене исполнения входа, после TP2 —
+  в плюс на `stop_lock_pct` (0.3% 1h / 0.5% 4h / 1.0% 1d), и закрывает только
+  остаток позиции. Новое правило `level_split_tp` (`LevelSplitTakeRule`,
+  `ExitPlan`, `ExitFill.fraction`) в `src/backtest/exit_rules.py`; частичные
+  выходы в `Trade` (`PartialExit`, `partials`, `closed_fraction`) и
+  `_calculate_split_pnl` в `src/strategies/base_strategy.py` (open-fee один раз на
+  позицию, close-fee и маржа по долям); `_apply_fill`/`_try_rule_exit`/
+  `entry_plan` в `src/backtest/simulator.py`. Внутри бара стоп идёт первым
+  (ADR-012). Настройки — `tp_parts` и `stop_lock_by_timeframe` в
+  `config/level_breakout.json`, `by_rule` → `level_split_tp` в `config/tp_sl.json`.
+  Страница уровней повторяет механику: полки и подписи TP1/TP2/TP3, ступенька
+  стопа, части в подсказке, в списке уровней и в отчёте (колонка «TP 1/2/3»).
+  Замер на 18 срезах страницы: win 39.0% → 50.5%, net −22 152 → +33 022.
+  `tests/test_level_split_tp.py` (13 тестов, включая префикс-инвариант частей и
+  аудит исполнения).
+
 - **Зоны близких уровней: одна полоса — один инструмент (ADR-057).** Уровни
   одного вида, чьи цены укладываются в `merge_tolerance_pct` (0.4%), стали одной
   зоной `[lo, hi]`: `CausalZone`, `build_causal_structure` в
