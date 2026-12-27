@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 
 import pytest
@@ -12,7 +13,7 @@ from src.backtest.exit_policy import ByRuleExitPolicy
 from src.backtest.exit_rules import LevelSplitTakeRule, build_exit_rule
 from src.backtest.simulator import SizingRules, TradeSimulator
 from src.market_data.models import Candle
-from src.strategies.base_strategy import Signal, Trade
+from src.strategies.base_strategy import PartialExit, Signal, Trade
 from src.strategies.level_breakout import LevelBreakoutStrategy
 
 START = datetime(2026, 1, 1, 10, 0)
@@ -151,7 +152,9 @@ def test_the_remainder_is_closed_by_the_moved_stop() -> None:
     assert trade.partials[-1].exit_type == "SL"
     assert trade.partials[-1].raw_price == pytest.approx(100.3)
     assert trade.partials[-1].fraction == pytest.approx(1 / 3)
-    assert trade.pnl_percent > 0, "two takes and a locked stop make a winner"
+    assert trade.pnl_percent is not None and trade.pnl_percent > 0, (
+        "two takes and a locked stop make a winner"
+    )
 
 
 def test_a_bar_that_touches_the_stop_and_a_take_books_only_the_stop() -> None:
@@ -164,7 +167,7 @@ def test_a_bar_that_touches_the_stop_and_a_take_books_only_the_stop() -> None:
     assert trade.partials == [], "the whole position closes in one fill"
     assert trade.exit_type == "SL"
     assert trade.raw_exit_price == pytest.approx(99.0)
-    assert trade.pnl_percent < 0
+    assert trade.pnl_percent is not None and trade.pnl_percent < 0
 
 
 def test_a_moved_stop_starts_working_on_the_next_bar() -> None:
@@ -229,7 +232,7 @@ def test_the_parts_do_not_depend_on_the_future() -> None:
     cut_index = len(candles) - 1
     partial = run(candles[:cut_index], [signal()])[0]
 
-    def shape(parts: list[object]) -> list[tuple[int, float, float, str]]:
+    def shape(parts: Sequence[PartialExit]) -> list[tuple[int, float, float, str]]:
         return [
             (part.index, round(part.raw_price, 6), round(part.fraction, 6), part.exit_type)
             for part in parts

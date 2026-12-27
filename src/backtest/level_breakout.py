@@ -107,6 +107,62 @@ class CausalZone:
         return self.break_index is None
 
 
+@dataclass(frozen=True)
+class CausalBand:
+    """One version of a tradable band, valid on the bars `[confirmed_index, end_index)`.
+
+    A level that gains another point is a different line from that bar on, and a
+    zone moves when its members do, so the band the series ends with may not be
+    the band an earlier bar saw. The strategy judges a breakout only by the bands
+    that existed on the breakout bar: `known_at` is the whole point (ADR-059).
+    """
+
+    lo: float
+    hi: float
+    is_high: bool
+    members: int
+    confirmed_index: int
+    end_index: int | None = None
+    break_index: int | None = None
+    break_direction: str | None = None
+    zone_id: int | None = None
+    level_id: int | None = None
+
+    @property
+    def alive(self) -> bool:
+        return self.break_index is None
+
+    @property
+    def broken(self) -> bool:
+        return self.break_index is not None and self.break_direction is not None
+
+    def known_at(self, bar: int) -> bool:
+        """True when this version of the band existed on `bar`."""
+        if self.confirmed_index > bar:
+            return False
+        if self.end_index is not None and bar >= self.end_index:
+            return False
+        return self.break_index is None or self.break_index >= bar
+
+
+@dataclass
+class _Version:
+    """Mutable state of one band version while the series is walked."""
+
+    lo: float
+    hi: float
+    members: int
+    born: int
+    end: int | None = None
+    break_index: int | None = None
+    break_direction: str | None = None
+
+    def close(self, bar: int) -> None:
+        """Stop the version at `bar`: from there on the band is a different line."""
+        if self.end is None:
+            self.end = bar
+
+
 @dataclass
 class _Group:
     """Mutable state of a level while the series is walked bar by bar."""
@@ -120,10 +176,21 @@ class _Group:
     break_index: int | None = None
     break_direction: str | None = None
     zoned: bool = False
+    versions: list[_Version] = field(default_factory=list)
 
     @property
     def alive(self) -> bool:
         return self.break_index is None
+
+    @property
+    def current(self) -> _Version:
+        return self.versions[-1]
+
+    def open_version(self, born: int) -> None:
+        """Start a version of this level with the price known on `born`."""
+        self.versions.append(
+            _Version(lo=self.price, hi=self.price, members=len(self.members), born=born)
+        )
 
 
 @dataclass
@@ -135,6 +202,8 @@ class _Zone:
     lo: float
     hi: float
     confirmed_index: int
+    created: int = 0
+    versions: list[_Version] = field(default_factory=list)
     break_index: int | None = None
     break_direction: str | None = None
 
@@ -142,11 +211,29 @@ class _Zone:
     def alive(self) -> bool:
         return self.break_index is None
 
+    @property
+    def current(self) -> _Version:
+        return self.versions[-1]
+
+    @property
+    def members(self) -> int:
+        return sum(len(group.members) for group in self.groups)
+
     def refresh(self) -> None:
         prices = [group.price for group in self.groups]
         self.lo = min(prices)
         self.hi = max(prices)
         self.confirmed_index = max(group.confirmed_index for group in self.groups)
+
+    def open_version(self, born: int) -> None:
+        """Start a version of the zone with the boundaries known on `born`."""
+        self.versions.append(
+            _Version(lo=self.lo, hi=self.hi, members=self.members, born=born)
+        )
+
+    def close_version(self, bar: int) -> None:
+        if self.versions:
+            self.current.close(bar)
 
 
 def band_span(prices: Sequence[float]) -> float:
@@ -217,17 +304,22 @@ def _join(
         group.price = sum(prices) / len(prices)
         group.last_member_index = member
         group.confirmed_index = max(group.confirmed_index, confirm)
+        if not group.zoned:
+            # The level is a different line from this bar on: the version that
+            # traded before is closed here, so no later bar judges by it.
+            group.current.close(confirm)
+            group.open_version(confirm)
         return
-    groups.append(
-        _Group(
-            is_high=is_high,
-            members=[(member, price, confirm)],
-            price=price,
-            start_index=member,
-            last_member_index=member,
-            confirmed_index=confirm,
-        )
+    group = _Group(
+        is_high=is_high,
+        members=[(member, price, confirm)],
+        price=price,
+        start_index=member,
+        last_member_index=member,
+        confirmed_index=confirm,
     )
+    group.open_version(confirm)
+    groups.append(group)
 
 
 def _confirmations(
@@ -269,25 +361,31 @@ def _zone_direction(candle: Candle, zone: _Zone, break_pct: float) -> str | None
     return DOWN if bearish and zone.lo - candle.close > threshold else None
 
 
-def _emit_zone(zones: list[_Zone], cluster: list[_Group]) -> None:
+def _emit_zone(zones: list[_Zone], cluster: list[_Group], index: int) -> None:
     """Turn a run of close free levels into one zone, or leave it alone."""
     if len(cluster) < 2:
         return
     prices = [group.price for group in cluster]
-    zones.append(
-        _Zone(
-            is_high=cluster[0].is_high,
-            groups=list(cluster),
-            lo=min(prices),
-            hi=max(prices),
-            confirmed_index=max(group.confirmed_index for group in cluster),
-        )
+    zone = _Zone(
+        is_high=cluster[0].is_high,
+        groups=list(cluster),
+        lo=min(prices),
+        hi=max(prices),
+        confirmed_index=max(group.confirmed_index for group in cluster),
+        created=index,
     )
+    zone.open_version(index)
+    zones.append(zone)
     for group in cluster:
+        # From this bar the level is not a line of its own any more: its version
+        # ends here and the zone takes over (ADR-059).
+        group.current.close(index)
         group.zoned = True
 
 
-def _form_zones(zones: list[_Zone], groups: list[_Group], rules: LevelRules) -> None:
+def _form_zones(
+    zones: list[_Zone], groups: list[_Group], rules: LevelRules, index: int
+) -> None:
     """Pair up close free levels of one kind into zones.
 
     Levels are taken in price order and a run whose overall span stays within
@@ -307,25 +405,136 @@ def _form_zones(zones: list[_Zone], groups: list[_Group], rules: LevelRules) -> 
                 and band_span([item.price for item in cluster] + [group.price])
                 > rules.merge_tolerance_pct
             ):
-                _emit_zone(zones, cluster)
+                _emit_zone(zones, cluster, index)
                 cluster = []
             cluster.append(group)
-        _emit_zone(zones, cluster)
+        _emit_zone(zones, cluster, index)
 
 
-def _update_zones(zones: list[_Zone], groups: list[_Group], rules: LevelRules) -> None:
+def _update_zones(
+    zones: list[_Zone],
+    groups: list[_Group],
+    rules: LevelRules,
+    index: int,
+    retired: list[_Zone],
+) -> None:
     """Refresh the live zones and build the new ones after a confirmation."""
     for zone in zones:
         if not zone.alive:
             continue
+        before = (zone.lo, zone.hi, zone.members)
         zone.refresh()
         if band_span([zone.lo, zone.hi]) > rules.merge_tolerance_pct:
             # A new member moved the level away: the band is no longer a band.
+            zone.close_version(index)
             for group in zone.groups:
                 group.zoned = False
+                group.open_version(index)
             zone.groups = []
+            continue
+        if (zone.lo, zone.hi, zone.members) != before:
+            # The band moved: what was known before this bar was another band.
+            zone.close_version(index)
+            zone.open_version(index)
+    retired.extend(zone for zone in zones if not zone.groups)
     zones[:] = [zone for zone in zones if zone.groups]
-    _form_zones(zones, groups, rules)
+    _form_zones(zones, groups, rules, index)
+
+
+def _walk(
+    candles: Sequence[Candle], rules: LevelRules
+) -> tuple[list[_Group], list[_Zone], list[_Zone]]:
+    """Walk the series bar by bar; returns the levels, the live zones, the retired.
+
+    On bar `i` the extrema confirmed by this bar join their levels, close levels
+    of one kind become a zone, then every live level and zone is checked for a
+    decisive crossing. Every change of a line closes its version and opens a new
+    one, so the bands of bar `i` are exactly what was known on bar `i` (ADR-059).
+    """
+    pending = _confirmations(candles, rules)
+    groups: list[_Group] = []
+    zones: list[_Zone] = []
+    retired: list[_Zone] = []
+    for index in range(len(candles)):
+        confirmed = pending.get(index, [])
+        for member, price, is_high in confirmed:
+            _join(groups, candles, rules, member, price, is_high, index)
+        if confirmed:
+            _update_zones(zones, groups, rules, index, retired)
+        for zone in zones:
+            if zone.break_index is not None or index <= zone.confirmed_index:
+                continue
+            direction = _zone_direction(candles[index], zone, rules.break_pct)
+            if direction is not None:
+                zone.break_index = index
+                zone.break_direction = direction
+                zone.current.break_index = index
+                zone.current.break_direction = direction
+                for group in zone.groups:
+                    group.break_index = index
+                    group.break_direction = direction
+        for group in groups:
+            if group.break_index is not None or group.zoned or index <= group.confirmed_index:
+                continue
+            direction = _decisive_direction(
+                candles[index], group.price, group.is_high, rules.break_pct
+            )
+            if direction is not None:
+                group.break_index = index
+                group.break_direction = direction
+                group.current.break_index = index
+                group.current.break_direction = direction
+    return groups, zones, retired
+
+
+def build_causal_bands(
+    candles: Sequence[Candle], rules: LevelRules
+) -> list[CausalBand]:
+    """Every version of every band: the timeline the strategy trades on (ADR-059).
+
+    A band is a level or a zone as it was known on a bar. Both move over time, so
+    one series ends with a band that did not exist on the earlier bars; the
+    strategy must not judge those bars by it.
+    """
+    if len(candles) < 2 * rules.window + 2:
+        return []
+    groups, zones, retired = _walk(candles, rules)
+    bands: list[CausalBand] = []
+    for ordinal, group in enumerate(groups):
+        for version in group.versions:
+            if version.end is not None and version.end <= version.born:
+                continue
+            bands.append(
+                CausalBand(
+                    lo=version.lo,
+                    hi=version.hi,
+                    is_high=group.is_high,
+                    members=version.members,
+                    confirmed_index=version.born,
+                    end_index=version.end,
+                    break_index=version.break_index,
+                    break_direction=version.break_direction,
+                    level_id=ordinal,
+                )
+            )
+    for ordinal, zone in enumerate(sorted([*zones, *retired], key=lambda item: item.created)):
+        for version in zone.versions:
+            if version.end is not None and version.end <= version.born:
+                continue
+            bands.append(
+                CausalBand(
+                    lo=version.lo,
+                    hi=version.hi,
+                    is_high=zone.is_high,
+                    members=version.members,
+                    confirmed_index=version.born,
+                    end_index=version.end,
+                    break_index=version.break_index,
+                    break_direction=version.break_direction,
+                    zone_id=ordinal,
+                )
+            )
+    return bands
 
 
 def build_causal_structure(
@@ -341,34 +550,7 @@ def build_causal_structure(
     """
     if len(candles) < 2 * rules.window + 2:
         return [], []
-    pending = _confirmations(candles, rules)
-    groups: list[_Group] = []
-    zones: list[_Zone] = []
-    for index in range(len(candles)):
-        confirmed = pending.get(index, [])
-        for member, price, is_high in confirmed:
-            _join(groups, candles, rules, member, price, is_high, index)
-        if confirmed:
-            _update_zones(zones, groups, rules)
-        for zone in zones:
-            if zone.break_index is not None or index <= zone.confirmed_index:
-                continue
-            direction = _zone_direction(candles[index], zone, rules.break_pct)
-            if direction is not None:
-                zone.break_index = index
-                zone.break_direction = direction
-                for group in zone.groups:
-                    group.break_index = index
-                    group.break_direction = direction
-        for group in groups:
-            if group.break_index is not None or group.zoned or index <= group.confirmed_index:
-                continue
-            direction = _decisive_direction(
-                candles[index], group.price, group.is_high, rules.break_pct
-            )
-            if direction is not None:
-                group.break_index = index
-                group.break_direction = direction
+    groups, zones, _ = _walk(candles, rules)
 
     zone_of: dict[int, int] = {}
     for zone_index, zone in enumerate(zones):

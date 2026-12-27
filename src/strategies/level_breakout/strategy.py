@@ -19,10 +19,9 @@ import logging
 from dataclasses import dataclass
 
 from src.backtest.level_breakout import (
-    CausalLevel,
-    CausalZone,
+    CausalBand,
     LevelRules,
-    build_causal_structure,
+    build_causal_bands,
 )
 from src.market_data.models import Candle
 from src.strategies.base_strategy import BaseStrategy, Signal
@@ -43,7 +42,9 @@ class _Band:
     """One tradable band: a single level or a zone of close levels (ADR-057).
 
     A single level is a band of zero width, so the filters, the stop and the
-    take profit are written once for both cases.
+    take profit are written once for both cases. A band is one *version*: it
+    exists on the bars `[confirmed_index, end_index)` and is replaced when its
+    line moves, so a breakout is judged only by the bands of its own bar (ADR-059).
     """
 
     lo: float
@@ -51,6 +52,7 @@ class _Band:
     is_high: bool
     members: int
     confirmed_index: int
+    end_index: int | None
     break_index: int | None
     break_direction: str | None
     zone_index: int | None
@@ -58,6 +60,14 @@ class _Band:
     @property
     def broken(self) -> bool:
         return self.break_index is not None and self.break_direction is not None
+
+    def known_at(self, bar: int) -> bool:
+        """True when this version of the band existed on `bar`."""
+        if self.confirmed_index > bar:
+            return False
+        if self.end_index is not None and bar >= self.end_index:
+            return False
+        return self.break_index is None or self.break_index >= bar
 
     def boundary(self, is_long: bool) -> float:
         """The boundary the breakout runs into: `hi` upward, `lo` downward."""
@@ -68,36 +78,22 @@ class _Band:
         return self.lo if is_long else self.hi
 
 
-def _bands(levels: list[CausalLevel], zones: list[CausalZone]) -> list[_Band]:
-    """Zones and the levels left outside them, each as one instrument."""
-    bands = [
+def _bands(timeline: list[CausalBand]) -> list[_Band]:
+    """Every version of every band, each judged on its own bars (ADR-059)."""
+    return [
         _Band(
-            lo=zone.lo,
-            hi=zone.hi,
-            is_high=zone.is_high,
-            members=zone.members,
-            confirmed_index=zone.confirmed_index,
-            break_index=zone.break_index,
-            break_direction=zone.break_direction,
-            zone_index=index,
+            lo=band.lo,
+            hi=band.hi,
+            is_high=band.is_high,
+            members=band.members,
+            confirmed_index=band.confirmed_index,
+            end_index=band.end_index,
+            break_index=band.break_index,
+            break_direction=band.break_direction,
+            zone_index=band.zone_id,
         )
-        for index, zone in enumerate(zones)
+        for band in timeline
     ]
-    bands.extend(
-        _Band(
-            lo=level.price,
-            hi=level.price,
-            is_high=level.is_high,
-            members=level.members,
-            confirmed_index=level.confirmed_index,
-            break_index=level.break_index,
-            break_direction=level.break_direction,
-            zone_index=None,
-        )
-        for level in levels
-        if level.zone_index is None
-    )
-    return bands
 
 
 @register_strategy
@@ -148,8 +144,7 @@ class LevelBreakoutStrategy(BaseStrategy):
             self.signals = []
             return []
 
-        levels, zones = build_causal_structure(candles, self.rules)
-        bands = _bands(levels, zones)
+        bands = _bands(build_causal_bands(candles, self.rules))
         signals: list[Signal] = []
         for position, band in enumerate(bands):
             if not band.broken:
@@ -190,9 +185,7 @@ class LevelBreakoutStrategy(BaseStrategy):
         for other_position, other in enumerate(bands):
             if other_position == position:
                 continue
-            if other.confirmed_index > break_index:
-                continue
-            if other.break_index is not None and other.break_index < break_index:
+            if not other.known_at(break_index):
                 continue
             edge = other.near_edge(is_long)
             distance = (edge - close) / close * 100.0 * direction

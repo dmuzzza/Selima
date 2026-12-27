@@ -6,11 +6,13 @@ from datetime import datetime, timedelta
 
 import pytest
 
+from src.backtest.causality import prefix_invariance_violations
 from src.backtest.exit_policy import ByRuleExitPolicy
 from src.backtest.exit_rules import LevelStopTakeRule, build_exit_rule
 from src.backtest.level_breakout import (
-    CausalLevel,
+    CausalBand,
     LevelRules,
+    build_causal_bands,
     build_causal_levels,
     build_causal_structure,
 )
@@ -243,12 +245,13 @@ def test_a_later_member_does_not_rewrite_an_earlier_signal() -> None:
 # ── filters ──────────────────────────────────────────────────────────────────
 
 
-def _level(price: float, *, confirmed: int, broke: int | None = None) -> CausalLevel:
-    return CausalLevel(
-        price=price,
+def _band(price: float, *, confirmed: int, broke: int | None = None) -> CausalBand:
+    """One version of a band, valid from `confirmed` until it breaks."""
+    return CausalBand(
+        lo=price,
+        hi=price,
         is_high=True,
-        start_index=0,
-        last_member_index=confirmed - WINDOW,
+        members=1,
         confirmed_index=confirmed,
         break_index=broke,
         break_direction=None if broke is None else "up",
@@ -260,21 +263,13 @@ def test_a_live_counter_level_within_the_band_blocks_the_entry() -> None:
     bars[20] = Candle(
         open_time=bars[20].open_time, open=100.0, high=100.5, low=99.5, close=100.4, volume=1
     )
-    broken = CausalLevel(
-        price=100.0,
-        is_high=True,
-        start_index=0,
-        last_member_index=5,
-        confirmed_index=20,
-        break_index=20,
-        break_direction="up",
-    )
-    counter = _level(100.3, confirmed=19)  # 0.1% above the close: blocks
+    broken = _band(100.0, confirmed=20, broke=20)
+    counter = _band(100.3, confirmed=19)  # 0.1% above the close: blocks
     strategy_ = strategy()
 
-    bands = _bands([broken, counter], [])
+    bands = _bands([broken, counter])
     assert strategy_._admit(bars, bands, 0, bands[0], 20, True) is None
-    alone = _bands([broken], [])
+    alone = _bands([broken])
     assert strategy_._admit(bars, alone, 0, alone[0], 20, True) is not None
 
 
@@ -283,18 +278,10 @@ def test_a_counter_level_confirmed_after_the_signal_is_ignored() -> None:
     bars[20] = Candle(
         open_time=bars[20].open_time, open=100.0, high=100.5, low=99.5, close=100.4, volume=1
     )
-    broken = CausalLevel(
-        price=100.0,
-        is_high=True,
-        start_index=0,
-        last_member_index=5,
-        confirmed_index=20,
-        break_index=20,
-        break_direction="up",
-    )
-    future = _level(100.3, confirmed=21)
+    broken = _band(100.0, confirmed=20, broke=20)
+    future = _band(100.3, confirmed=21)
 
-    bands = _bands([broken, future], [])
+    bands = _bands([broken, future])
     admitted = strategy()._admit(bars, bands, 0, bands[0], 20, True)
 
     assert admitted is not None
@@ -305,22 +292,45 @@ def test_a_counter_level_below_the_take_profit_caps_it() -> None:
     bars[20] = Candle(
         open_time=bars[20].open_time, open=100.0, high=100.5, low=99.5, close=100.4, volume=1
     )
-    broken = CausalLevel(
-        price=100.0,
-        is_high=True,
-        start_index=0,
-        last_member_index=5,
-        confirmed_index=20,
-        break_index=20,
-        break_direction="up",
-    )
-    counter = _level(101.5, confirmed=19)  # 1.1% above: inside the 2.5% take profit
+    broken = _band(100.0, confirmed=20, broke=20)
+    counter = _band(101.5, confirmed=19)  # 1.1% above: inside the 2.5% take profit
 
-    bands = _bands([broken, counter], [])
+    bands = _bands([broken, counter])
     admitted = strategy()._admit(bars, bands, 0, bands[0], 20, True)
 
     assert admitted is not None
     assert admitted.metadata["tp_cap"] == pytest.approx(101.5)
+
+
+def test_a_band_replaced_before_the_break_does_not_block_it() -> None:
+    """A version that ended before the break bar is not a band of that bar."""
+    bars = candles_from_closes([100.0] * 40)
+    bars[20] = Candle(
+        open_time=bars[20].open_time, open=100.0, high=100.5, low=99.5, close=100.4, volume=1
+    )
+    broken = _band(100.0, confirmed=20, broke=20)
+    replaced = CausalBand(
+        lo=100.3, hi=100.3, is_high=True, members=2, confirmed_index=19, end_index=20
+    )
+
+    bands = _bands([broken, replaced])
+
+    assert strategy()._admit(bars, bands, 0, bands[0], 20, True) is not None
+
+
+def test_a_band_that_still_held_on_the_break_bar_blocks_it() -> None:
+    bars = candles_from_closes([100.0] * 40)
+    bars[20] = Candle(
+        open_time=bars[20].open_time, open=100.0, high=100.5, low=99.5, close=100.4, volume=1
+    )
+    broken = _band(100.0, confirmed=20, broke=20)
+    still_there = CausalBand(
+        lo=100.3, hi=100.3, is_high=True, members=2, confirmed_index=19, end_index=21
+    )
+
+    bands = _bands([broken, still_there])
+
+    assert strategy()._admit(bars, bands, 0, bands[0], 20, True) is None
 
 
 def test_a_chased_breakout_is_skipped() -> None:
@@ -567,3 +577,28 @@ def test_the_zones_of_a_prefix_match_the_zones_of_the_whole_series() -> None:
             if zone.break_index is not None and zone.break_index < length
         ]
         assert got == want, f"the prefix of {length} bars changed a zone"
+
+
+def test_a_level_that_gains_a_member_keeps_the_version_it_had() -> None:
+    """The line moves with its members, so the timeline holds both versions."""
+    bars = zone_series()
+
+    timeline = build_causal_bands(bars, RULES_4H)
+
+    closed = [band for band in timeline if band.end_index is not None]
+    assert closed, "a level that gains a member must close its earlier version"
+    assert any(band.zone_id is not None for band in timeline), "the zone has its own band"
+    for band in timeline:
+        if band.end_index is not None:
+            assert band.end_index > band.confirmed_index, "a version cannot end before it starts"
+        assert band.break_index is None or band.break_index >= band.confirmed_index
+
+
+def test_the_signals_of_a_prefix_match_the_signals_of_the_whole_series() -> None:
+    """The audit `check_strategy` runs on real candles, on a fixture (ADR-059)."""
+    bars = zone_series()
+    audited = strategy("4h")
+
+    violations = prefix_invariance_violations(audited, bars, limit=5)
+
+    assert violations == [], [item.describe() for item in violations]
