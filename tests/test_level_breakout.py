@@ -8,7 +8,12 @@ import pytest
 
 from src.backtest.exit_policy import ByRuleExitPolicy
 from src.backtest.exit_rules import LevelStopTakeRule, build_exit_rule
-from src.backtest.level_breakout import CausalLevel, LevelRules, build_causal_levels
+from src.backtest.level_breakout import (
+    CausalLevel,
+    LevelRules,
+    build_causal_levels,
+    build_causal_structure,
+)
 from src.backtest.simulator import SizingRules, TradeSimulator
 from src.market_data.models import Candle
 from src.strategies.base_strategy import Signal
@@ -17,7 +22,7 @@ from src.strategies.level_breakout.config import (
     LevelBreakoutConfigError,
     get_default_config,
 )
-from src.strategies.level_breakout.strategy import LiveNotSupportedError
+from src.strategies.level_breakout.strategy import LiveNotSupportedError, _bands
 
 START = datetime(2026, 1, 1, 10, 0)
 RULES_4H = LevelRules(window=15, min_move_pct=1.5, break_pct=0.3)
@@ -267,8 +272,10 @@ def test_a_live_counter_level_within_the_band_blocks_the_entry() -> None:
     counter = _level(100.3, confirmed=19)  # 0.1% above the close: blocks
     strategy_ = strategy()
 
-    assert strategy_._admit(bars, [broken, counter], 0, broken, 20, True) is None
-    assert strategy_._admit(bars, [broken], 0, broken, 20, True) is not None
+    bands = _bands([broken, counter], [])
+    assert strategy_._admit(bars, bands, 0, bands[0], 20, True) is None
+    alone = _bands([broken], [])
+    assert strategy_._admit(bars, alone, 0, alone[0], 20, True) is not None
 
 
 def test_a_counter_level_confirmed_after_the_signal_is_ignored() -> None:
@@ -287,7 +294,8 @@ def test_a_counter_level_confirmed_after_the_signal_is_ignored() -> None:
     )
     future = _level(100.3, confirmed=21)
 
-    admitted = strategy()._admit(bars, [broken, future], 0, broken, 20, True)
+    bands = _bands([broken, future], [])
+    admitted = strategy()._admit(bars, bands, 0, bands[0], 20, True)
 
     assert admitted is not None
 
@@ -308,7 +316,8 @@ def test_a_counter_level_below_the_take_profit_caps_it() -> None:
     )
     counter = _level(101.5, confirmed=19)  # 1.1% above: inside the 2.5% take profit
 
-    admitted = strategy()._admit(bars, [broken, counter], 0, broken, 20, True)
+    bands = _bands([broken, counter], [])
+    admitted = strategy()._admit(bars, bands, 0, bands[0], 20, True)
 
     assert admitted is not None
     assert admitted.metadata["tp_cap"] == pytest.approx(101.5)
@@ -488,3 +497,73 @@ def test_the_take_profit_is_a_limit_order_at_its_level() -> None:
 
     assert trades[0].exit_type == "TP"
     assert trades[0].raw_exit_price == pytest.approx(102.5)
+
+
+# -- zones -------------------------------------------------------------------
+
+
+def zone_series() -> list[Candle]:
+    """Two close highs that stay separate levels but form one zone.
+
+    The first level keeps two peaks (110.0 and 109.6, 0.36% apart, so a third
+    peak cannot join it) and its price is their average, 109.8. The third peak
+    at 109.5 is a level of its own: it sits below 109.8, so it breaks nothing,
+    and the two level prices are 0.27% apart, so they are one zone.
+    """
+    up = [100.0 + 0.5 * step for step in range(21)]
+    down = [110.0 - 0.25 * step for step in range(1, 21)]
+    again = [105.0 + 0.23 * step for step in range(1, 21)]
+    down_again = [109.6 - 0.23 * step for step in range(1, 21)]
+    third = [105.0 + 0.225 * step for step in range(1, 21)]
+    down_third = [109.5 - 0.225 * step for step in range(1, 21)]
+    breakout = [105.0 + 0.28 * step for step in range(1, 21)]
+    return weekday_candles(
+        up + down + again + down_again + third + down_third + breakout
+    )
+
+
+def test_close_levels_become_one_zone_with_their_own_boundaries() -> None:
+    levels, zones = build_causal_structure(zone_series(), RULES_4H)
+
+    assert len(zones) == 1, "the two highs must be traded as one band"
+    zone = zones[0]
+    assert zone.is_high
+    assert zone.lo == pytest.approx(109.5)
+    assert zone.hi == pytest.approx(109.8)
+    assert zone.members == 3
+    assert list(zone.member_prices) == pytest.approx([109.5, 109.8])
+    inside = [level for level in levels if level.zone_index is not None]
+    assert len(inside) == 2
+    assert all(level.break_index == zone.break_index for level in inside)
+
+
+def test_a_zone_gives_one_signal_and_its_stop_sits_behind_the_far_boundary() -> None:
+    signals = strategy().detect_signals(zone_series())
+
+    zoned = [item for item in signals if "zone_lo" in item.metadata]
+    assert len(zoned) == 1, "a zone is one instrument, not one per level"
+    sig = zoned[0]
+    assert sig.metadata["zone_lo"] == pytest.approx(109.5)
+    assert sig.metadata["zone_hi"] == pytest.approx(109.8)
+    assert sig.metadata["level_price"] == pytest.approx(109.8)
+    assert sig.metadata["stop_price"] == pytest.approx(109.5 * (1 - 10.0 / 10_000))
+
+
+def test_the_zones_of_a_prefix_match_the_zones_of_the_whole_series() -> None:
+    bars = zone_series()
+    _, full = build_causal_structure(bars, RULES_4H)
+    assert any(zone.break_index is not None for zone in full)
+
+    for length in range(2 * WINDOW + 2, len(bars)):
+        _, part = build_causal_structure(bars[:length], RULES_4H)
+        got = [
+            (zone.lo, zone.hi, zone.break_index, zone.break_direction)
+            for zone in part
+            if zone.break_index is not None and zone.break_index < length
+        ]
+        want = [
+            (zone.lo, zone.hi, zone.break_index, zone.break_direction)
+            for zone in full
+            if zone.break_index is not None and zone.break_index < length
+        ]
+        assert got == want, f"the prefix of {length} bars changed a zone"

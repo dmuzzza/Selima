@@ -74,6 +74,33 @@ class CausalLevel:
     break_index: int | None = None
     break_direction: str | None = None
     member_points: tuple[tuple[int, float], ...] = ()
+    zone_index: int | None = None
+
+    @property
+    def alive(self) -> bool:
+        return self.break_index is None
+
+
+@dataclass(frozen=True)
+class CausalZone:
+    """A band of close levels of one kind, broken at its far boundary (ADR-057).
+
+    `lo` and `hi` are the prices of the lower and the upper level as they were
+    known at `confirmed_index`; a breakout runs into one boundary only: `hi`
+    upward, `lo` downward. The zone exists from the bar both levels are
+    confirmed, and its crossing is looked for strictly after that bar.
+    """
+
+    lo: float
+    hi: float
+    is_high: bool
+    start_index: int
+    confirmed_index: int
+    members: int = 0
+    member_prices: tuple[float, ...] = ()
+    member_points: tuple[tuple[int, float], ...] = ()
+    break_index: int | None = None
+    break_direction: str | None = None
 
     @property
     def alive(self) -> bool:
@@ -92,10 +119,34 @@ class _Group:
     confirmed_index: int = 0
     break_index: int | None = None
     break_direction: str | None = None
+    zoned: bool = False
 
     @property
     def alive(self) -> bool:
         return self.break_index is None
+
+
+@dataclass
+class _Zone:
+    """Mutable state of a band of close levels while the series is walked."""
+
+    is_high: bool
+    groups: list[_Group]
+    lo: float
+    hi: float
+    confirmed_index: int
+    break_index: int | None = None
+    break_direction: str | None = None
+
+    @property
+    def alive(self) -> bool:
+        return self.break_index is None
+
+    def refresh(self) -> None:
+        prices = [group.price for group in self.groups]
+        self.lo = min(prices)
+        self.hi = max(prices)
+        self.confirmed_index = max(group.confirmed_index for group in self.groups)
 
 
 def band_span(prices: Sequence[float]) -> float:
@@ -204,32 +255,126 @@ def _confirmations(
     return pending
 
 
-def build_causal_levels(
+def _zone_direction(candle: Candle, zone: _Zone, break_pct: float) -> str | None:
+    """Direction of a decisive crossing of a zone, or None.
+
+    The boundary is the one the direction runs into: `hi` upward, `lo` downward.
+    """
+    if zone.is_high:
+        threshold = zone.hi * break_pct / 100.0
+        bullish = candle.close > candle.open
+        return UP if bullish and candle.close - zone.hi > threshold else None
+    threshold = zone.lo * break_pct / 100.0
+    bearish = candle.close < candle.open
+    return DOWN if bearish and zone.lo - candle.close > threshold else None
+
+
+def _emit_zone(zones: list[_Zone], cluster: list[_Group]) -> None:
+    """Turn a run of close free levels into one zone, or leave it alone."""
+    if len(cluster) < 2:
+        return
+    prices = [group.price for group in cluster]
+    zones.append(
+        _Zone(
+            is_high=cluster[0].is_high,
+            groups=list(cluster),
+            lo=min(prices),
+            hi=max(prices),
+            confirmed_index=max(group.confirmed_index for group in cluster),
+        )
+    )
+    for group in cluster:
+        group.zoned = True
+
+
+def _form_zones(zones: list[_Zone], groups: list[_Group], rules: LevelRules) -> None:
+    """Pair up close free levels of one kind into zones.
+
+    Levels are taken in price order and a run whose overall span stays within
+    `merge_tolerance_pct` becomes one zone: a chain of three is one band, not
+    two overlapping ones. The span is measured on the level prices, not on the
+    extreme points behind them: the level is the line the strategy trades.
+    """
+    for is_high in (True, False):
+        free = sorted(
+            (group for group in groups if group.alive and not group.zoned and group.is_high == is_high),
+            key=lambda group: group.price,
+        )
+        cluster: list[_Group] = []
+        for group in free:
+            if (
+                cluster
+                and band_span([item.price for item in cluster] + [group.price])
+                > rules.merge_tolerance_pct
+            ):
+                _emit_zone(zones, cluster)
+                cluster = []
+            cluster.append(group)
+        _emit_zone(zones, cluster)
+
+
+def _update_zones(zones: list[_Zone], groups: list[_Group], rules: LevelRules) -> None:
+    """Refresh the live zones and build the new ones after a confirmation."""
+    for zone in zones:
+        if not zone.alive:
+            continue
+        zone.refresh()
+        if band_span([zone.lo, zone.hi]) > rules.merge_tolerance_pct:
+            # A new member moved the level away: the band is no longer a band.
+            for group in zone.groups:
+                group.zoned = False
+            zone.groups = []
+    zones[:] = [zone for zone in zones if zone.groups]
+    _form_zones(zones, groups, rules)
+
+
+def build_causal_structure(
     candles: Sequence[Candle], rules: LevelRules
-) -> list[CausalLevel]:
-    """Levels of the whole series, each with the price known on its signal bar.
+) -> tuple[list[CausalLevel], list[CausalZone]]:
+    """Levels and the zones built from them, both as known on their signal bar.
 
     The walk is strictly forward: on bar `i` the extrema confirmed by this bar
-    join their levels, then every live level is checked for a decisive crossing.
-    The result is prefix-invariant: truncating the series cannot change a level
-    that was already built, only remove the levels that came later.
+    join their levels, close levels of one kind become a zone, then every live
+    level and zone is checked for a decisive crossing. The result is
+    prefix-invariant: truncating the series cannot change a level or a zone
+    that was already built, only remove the ones that came later.
     """
     if len(candles) < 2 * rules.window + 2:
-        return []
+        return [], []
     pending = _confirmations(candles, rules)
     groups: list[_Group] = []
+    zones: list[_Zone] = []
     for index in range(len(candles)):
-        for member, price, is_high in pending.get(index, []):
+        confirmed = pending.get(index, [])
+        for member, price, is_high in confirmed:
             _join(groups, candles, rules, member, price, is_high, index)
-        for group in groups:
-            if group.break_index is None and index > group.confirmed_index:
-                direction = _decisive_direction(
-                    candles[index], group.price, group.is_high, rules.break_pct
-                )
-                if direction is not None:
+        if confirmed:
+            _update_zones(zones, groups, rules)
+        for zone in zones:
+            if zone.break_index is not None or index <= zone.confirmed_index:
+                continue
+            direction = _zone_direction(candles[index], zone, rules.break_pct)
+            if direction is not None:
+                zone.break_index = index
+                zone.break_direction = direction
+                for group in zone.groups:
                     group.break_index = index
                     group.break_direction = direction
-    return [
+        for group in groups:
+            if group.break_index is not None or group.zoned or index <= group.confirmed_index:
+                continue
+            direction = _decisive_direction(
+                candles[index], group.price, group.is_high, rules.break_pct
+            )
+            if direction is not None:
+                group.break_index = index
+                group.break_direction = direction
+
+    zone_of: dict[int, int] = {}
+    for zone_index, zone in enumerate(zones):
+        for group in zone.groups:
+            zone_of[id(group)] = zone_index
+    levels = [
         CausalLevel(
             price=group.price,
             is_high=group.is_high,
@@ -240,6 +385,37 @@ def build_causal_levels(
             break_index=group.break_index,
             break_direction=group.break_direction,
             member_points=tuple((index, price) for index, price, _ in group.members),
+            zone_index=zone_of.get(id(group)),
         )
         for group in groups
     ]
+    causal_zones = [
+        CausalZone(
+            lo=zone.lo,
+            hi=zone.hi,
+            is_high=zone.is_high,
+            start_index=min(group.start_index for group in zone.groups),
+            confirmed_index=zone.confirmed_index,
+            members=sum(len(group.members) for group in zone.groups),
+            member_prices=tuple(group.price for group in zone.groups),
+            member_points=tuple(
+                sorted(
+                    (index, price)
+                    for group in zone.groups
+                    for index, price, _ in group.members
+                )
+            ),
+            break_index=zone.break_index,
+            break_direction=zone.break_direction,
+        )
+        for zone in zones
+    ]
+    return levels, causal_zones
+
+
+def build_causal_levels(
+    candles: Sequence[Candle], rules: LevelRules
+) -> list[CausalLevel]:
+    """Levels of the whole series, each with the price known on its signal bar."""
+    levels, _ = build_causal_structure(candles, rules)
+    return levels

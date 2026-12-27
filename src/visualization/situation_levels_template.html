@@ -163,6 +163,7 @@
   .legend .sw.high { background: var(--res); }
   .legend .sw.low { background: var(--sup); }
   .legend .sw.broken { background: repeating-linear-gradient(90deg, var(--broken) 0 4px, transparent 4px 7px); }
+  .legend .sw.zone { height: 10px; background: rgba(36,160,177,.22); border: 1px solid rgba(36,160,177,.75); }
   .legend .dot-minor {
     width: 6px; height: 6px; border-radius: 50%; display: inline-block;
     margin-right: 6px; vertical-align: middle;
@@ -209,6 +210,7 @@
   .levels .mark.high { background: var(--res); }
   .levels .mark.low { background: var(--sup); }
   .levels .mark.broken { background: transparent; border: 1.5px solid var(--broken); }
+  .levels .mark.zone { background: rgba(36,160,177,.6); border-radius: 2px; }
   .levels .main { min-width: 0; }
   .levels .price { font-weight: 600; font-variant-numeric: tabular-nums; }
   .levels .mult {
@@ -307,6 +309,7 @@
       <span><i class="sw high"></i>сопротивление</span>
       <span><i class="sw low"></i>поддержка</span>
       <span><i class="sw broken"></i>пробит</span>
+      <span><i class="sw zone"></i>зона близких уровней</span>
       <span><i class="dot-minor"></i>мелкий экстремум</span>
       <span><i class="sw trade"></i>вход → выход (TP 1.5 / 2.5 / 4%, обрезка по встречному уровню)</span>
       <span class="hint" id="params"></span>
@@ -370,6 +373,9 @@
     sup: "#3fb27f",
     broken: "#6b7280",
     up: "#24a0b1",
+    zone: "rgba(36,160,177,.16)",
+    zoneBroken: "rgba(120,128,140,.16)",
+    zoneEdge: "#24a0b1",
     down: "#ff6464",
     grid: "rgba(255,255,255,.055)",
     axis: "#8b95a7",
@@ -553,29 +559,50 @@
        to the last bar while alive), dashed once broken, with a price chip. */
     ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
     ctx.textAlign = "left";
-    for (const lv of s.levels) {
+    for (const lv of bandsOf(s)) {
       if (state.aliveOnly && lv.breakI !== null) continue;
       const start = lv.i;
       const end = lv.breakI !== null ? lv.breakI : bars.length - 1;
       if (start > b || end < a) continue;
       const x1 = xOf(Math.max(start, a), L, a, b);
       const x2 = xOf(Math.min(end, b), L, a, b);
-      const y = yOf(lv.p, L, lo, hi);
       const alive = lv.breakI === null;
       const base = lv.kind === "high" ? COLORS.res : COLORS.sup;
-      ctx.strokeStyle = alive ? base : COLORS.broken;
-      ctx.globalAlpha = alive ? 0.85 : 0.45;
-      ctx.lineWidth = alive ? 1.4 : 1;
-      ctx.setLineDash(alive ? [] : [4, 4]);
-      ctx.beginPath();
-      ctx.moveTo(x1, Math.round(y) + 0.5);
-      ctx.lineTo(x2, Math.round(y) + 0.5);
-      ctx.stroke();
-      ctx.setLineDash([]);
+      const y = lv.zone ? yOf(lv.hi, L, lo, hi) : yOf(lv.p, L, lo, hi);
+      if (lv.zone) {
+        /* A zone is a band, not a line: filled from `lo` to `hi` in teal, the
+           edges drawn so the two boundaries stay readable over the candles. */
+        const top = yOf(lv.hi, L, lo, hi);
+        const bottom = yOf(lv.lo, L, lo, hi);
+        ctx.fillStyle = alive ? COLORS.zone : COLORS.zoneBroken;
+        ctx.globalAlpha = 1;
+        ctx.fillRect(x1, top, Math.max(1, x2 - x1), Math.max(1, bottom - top));
+        ctx.globalAlpha = alive ? 0.9 : 0.4;
+        ctx.strokeStyle = alive ? COLORS.zoneEdge : COLORS.broken;
+        ctx.lineWidth = 1;
+        ctx.setLineDash(alive ? [] : [4, 4]);
+        ctx.strokeRect(
+          Math.round(x1) + 0.5,
+          Math.round(top) + 0.5,
+          Math.max(1, Math.round(x2 - x1)),
+          Math.max(1, Math.round(bottom - top))
+        );
+        ctx.setLineDash([]);
+      } else {
+        ctx.strokeStyle = alive ? base : COLORS.broken;
+        ctx.globalAlpha = alive ? 0.85 : 0.45;
+        ctx.lineWidth = alive ? 1.4 : 1;
+        ctx.setLineDash(alive ? [] : [4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(x1, Math.round(y) + 0.5);
+        ctx.lineTo(x2, Math.round(y) + 0.5);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
       if (alive) {
         /* Keep the price chip inside the plot: at the right edge it used to sit
            on top of the axis numbers. */
-        const label = price(lv.p);
+        const label = lv.zone ? price(lv.lo) + "–" + price(lv.hi) : price(lv.p);
         const tw = ctx.measureText(label).width;
         const plotRight = PAD.l + plotWidth(L);
         let lx = Math.min(x2, plotRight) - tw - 8;
@@ -583,7 +610,7 @@
         ctx.globalAlpha = 0.94;
         ctx.fillStyle = "#0d1017";
         ctx.fillRect(lx - 4, y - 8, tw + 8, 15);
-        ctx.fillStyle = base;
+        ctx.fillStyle = lv.zone ? COLORS.zoneEdge : base;
         ctx.fillText(label, lx, y);
       }
       ctx.globalAlpha = 1;
@@ -833,6 +860,47 @@
 
   const takeProfit = (tf) => TP_BY_TF[tf] ?? TP_FALLBACK;
 
+  /* The instruments of a slice: a zone is one band, the levels it holds are
+     not traded on their own, a level outside a zone is a band of zero width
+     (ADR-057). Drawing and the trade model read this one list. */
+  function bandsOf(s) {
+    const bands = [];
+    for (const zone of s.zones || []) {
+      bands.push({
+        zone: true,
+        lo: zone.lo,
+        hi: zone.hi,
+        p: zone.hi,
+        kind: zone.kind,
+        i: zone.i,
+        t: zone.t,
+        pts: zone.pts,
+        breakI: zone.breakI,
+        breakT: zone.breakT,
+        breakP: zone.breakP,
+        dir: zone.dir,
+      });
+    }
+    for (const lv of s.levels) {
+      if (lv.zone != null) continue;
+      bands.push({
+        zone: false,
+        lo: lv.p,
+        hi: lv.p,
+        p: lv.p,
+        kind: lv.kind,
+        i: lv.i,
+        t: lv.t,
+        pts: lv.pts,
+        breakI: lv.breakI,
+        breakT: lv.breakT,
+        breakP: lv.breakP,
+        dir: lv.dir,
+      });
+    }
+    return bands;
+  }
+
   function breakoutTrades(s, tf, ticker) {
     const trades = [];
     const bars = s.bars;
@@ -840,9 +908,11 @@
     const [spreadBps, slippageBps] = costsFor(ticker);
     /* Half of the full spread plus slippage on one market side (ADR-016). */
     const half = (spreadBps / 2 + slippageBps) / 10000;
-    /* Levels come in payload order, not in time order: the one-position rule
-       needs them sorted by the breakout bar. */
-    const signals = s.levels
+    /* Instruments come in payload order, not in time order: the one-position
+       rule needs them sorted by the breakout bar. A zone breaks at its far
+       boundary, a single level at its own price (ADR-057). */
+    const bands = bandsOf(s);
+    const signals = bands
       .filter((lv) => lv.breakI !== null && lv.dir)
       .sort((x, y) => x.breakI - y.breakI);
     let busyUntil = -1;
@@ -861,8 +931,10 @@
         skippedGap += 1;
         continue;
       }
-      const pad = (lv.p * SL_PAD_BPS) / 10000;
-      const stop = long ? lv.p - pad : lv.p + pad;
+      /* A zone is one instrument: the stop sits behind the far boundary. */
+      const far = long ? lv.lo : lv.hi;
+      const pad = (far * SL_PAD_BPS) / 10000;
+      const stop = long ? far - pad : far + pad;
       const entry = bars[entryIndex][1];
       if (long ? entry <= stop : entry >= stop) continue;
       let take = long ? entry * (1 + tpPct / 100) : entry * (1 - tpPct / 100);
@@ -875,16 +947,19 @@
       const dir = long ? 1 : -1;
       let blocked = false;
       let cap = null;
-      for (const other of s.levels) {
+      for (const other of bands) {
         if (other === lv || other.i >= entryIndex) continue;
         if (other.breakI != null && other.breakI <= entryIndex) continue;
-        const dist = ((other.p - entry) / entry) * 100 * dir;
+        /* The edge the entry meets first: the lower one from below, the upper
+           one from above. For a single level both are its price. */
+        const edge = long ? other.lo : other.hi;
+        const dist = ((edge - entry) / entry) * 100 * dir;
         if (Math.abs(dist) <= COUNTER_LEVEL_PCT) {
           blocked = true;
           break;
         }
         if (dist > 0 && dist < tpPct) {
-          if (cap === null || dist < ((cap - entry) / entry) * 100 * dir) cap = other.p;
+          if (cap === null || dist < ((cap - entry) / entry) * 100 * dir) cap = edge;
         }
       }
       if (blocked) {
@@ -1198,6 +1273,7 @@
       ["Живых", sm.alive],
       ["Пробитых", sm.broken],
     );
+    if (sm.zones) items.push(["Зон", sm.zones]);
     if (state.minorOn && sm.minor) items.push(["Мелких", sm.minor]);
     const trades = tradesFor(s, state.tf);
     if (trades.length) {
@@ -1220,13 +1296,14 @@
     /* The payload describes patterns and test TP/SL too; this page keeps only
        the horizontal levels, so the hint is rewritten instead of copied. */
     paramsBox.textContent =
-      "уровни: экстремумы по телам · склейка близких по средней · пробой от последней точки";
+      "уровни: экстремумы по телам · близкие уровни одного вида — одна зона · пробой зоны по её границе";
   }
 
   function renderLevels() {
     const s = slice();
     levelsBox.replaceChildren();
-    if (!s || !s.levels.length) {
+    const bands = s && s.bars.length ? bandsOf(s) : [];
+    if (!bands.length) {
       const li = document.createElement("li");
       li.className = "empty-list";
       li.textContent = "Экстремумов нет — фильтры не пропустили ни одной точки";
@@ -1234,7 +1311,7 @@
       sideCount.textContent = "0";
       return;
     }
-    const rows = s.levels
+    const rows = bands
       .filter((lv) => !state.aliveOnly || lv.breakI === null)
       .slice()
       .sort((x, y) => y.i - x.i);
@@ -1244,12 +1321,12 @@
       li.tabIndex = 0;
       const alive = lv.breakI === null;
       const mark = document.createElement("span");
-      mark.className = "mark " + (alive ? lv.kind : "broken");
+      mark.className = "mark " + (alive ? (lv.zone ? "zone" : lv.kind) : "broken");
       const main = document.createElement("div");
       main.className = "main";
       const p = document.createElement("div");
       p.className = "price";
-      p.textContent = price(lv.p);
+      p.textContent = lv.zone ? price(lv.lo) + " – " + price(lv.hi) : price(lv.p);
       const pts = lv.pts && lv.pts.length ? lv.pts : [{ i: lv.i, t: lv.t, p: lv.p }];
       if (pts.length > 1) {
         const mult = document.createElement("i");
@@ -1271,11 +1348,14 @@
       li.append(mark, main);
       const tag = document.createElement("span");
       tag.className = "tag" + (alive ? " alive" : "");
-      tag.textContent = alive ? "живой" : "пробит";
+      tag.textContent = (lv.zone ? "зона · " : "") + (alive ? "живой" : "пробит");
       li.append(tag);
-      const tips = pts.length > 1
-        ? ["средняя из точек: " + pts.map((pt) => price(pt.p) + " " + fmtTime.format(new Date(pt.t))).join(" · ")]
-        : [];
+      const pointsTip = pts
+        .map((pt) => price(pt.p) + " " + fmtTime.format(new Date(pt.t)))
+        .join(" · ");
+      const tips = lv.zone
+        ? ["зона " + price(lv.lo) + " – " + price(lv.hi), "уровни: " + pointsTip]
+        : pts.length > 1 ? ["средняя из точек: " + pointsTip] : [];
       if (!alive && lv.breakT) tips.push("пробой " + fmtTime.format(new Date(lv.breakT)) + " по " + price(lv.breakP));
       if (tips.length) li.title = tips.join("\n");
       const focus = () => {

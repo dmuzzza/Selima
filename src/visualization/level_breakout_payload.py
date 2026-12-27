@@ -1,16 +1,21 @@
-"""Payload of the level-breakout page: causal levels plus the visual context.
+"""Payload of the level-breakout page: causal levels and zones plus the context.
 
-Levels come from `build_causal_levels` with the numbers of
-`config/level_breakout.json` (ADR-054), so the page shows the same lines the
-strategy trades. Bars, extrema, minor extrema and EMAs are the context the page
-draws around them, in the wire format the page already reads.
+Levels and zones come from `build_causal_structure` with the numbers of
+`config/level_breakout.json` (ADR-054, ADR-057), so the page shows the same
+lines and bands the strategy trades. Bars, extrema and minor extrema are the
+context the page draws around them, in the wire format the page already reads.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 
-from src.backtest.level_breakout import CausalLevel, LevelRules, build_causal_levels
+from src.backtest.level_breakout import (
+    CausalLevel,
+    CausalZone,
+    LevelRules,
+    build_causal_structure,
+)
 from src.market_data.models import Candle
 from src.strategies.level_breakout.config import get_default_config
 from src.visualization.situation import (
@@ -95,13 +100,48 @@ def serialize_levels(
                     round(candles[break_index].close, 2) if break_index is not None else None
                 ),
                 "dir": level.break_direction,
+                "zone": level.zone_index,
+            }
+        )
+    return rows
+
+
+def serialize_zones(
+    zones: Sequence[CausalZone], candles: Sequence[Candle]
+) -> list[dict]:
+    """One band per zone: `lo`/`hi` are the boundaries the page fills in."""
+    rows: list[dict] = []
+    for zone in zones:
+        break_index = zone.break_index
+        rows.append(
+            {
+                "lo": round(zone.lo, 2),
+                "hi": round(zone.hi, 2),
+                "kind": HIGH if zone.is_high else LOW,
+                "i": zone.start_index,
+                "t": _ms(candles[zone.start_index]),
+                "n": zone.members,
+                "pts": [
+                    {"i": index, "t": _ms(candles[index]), "p": round(price, 2)}
+                    for index, price in zone.member_points
+                ],
+                "breakI": break_index,
+                "breakT": _ms(candles[break_index]) if break_index is not None else None,
+                "breakP": (
+                    round(candles[break_index].close, 2) if break_index is not None else None
+                ),
+                "dir": zone.break_direction,
             }
         )
     return rows
 
 
 def summarize(
-    levels: Sequence[CausalLevel], bars: int, minor: int, anomalous: int
+    levels: Sequence[CausalLevel],
+    zones: Sequence[CausalZone],
+    bars: int,
+    minor: int,
+    anomalous: int,
 ) -> dict:
     return {
         "levels": len(levels),
@@ -110,6 +150,7 @@ def summarize(
         "broken": sum(1 for level in levels if not level.alive),
         "highs": sum(1 for level in levels if level.is_high),
         "lows": sum(1 for level in levels if not level.is_high),
+        "zones": len(zones),
         "bars": bars,
         "minor": minor,
         "anomalous": anomalous,
@@ -122,9 +163,9 @@ def build_slice(
     timeframe: str,
     minor_pct: float | None = None,
 ) -> dict:
-    """One timeframe of the payload: bars, levels, context."""
+    """One timeframe of the payload: bars, levels, zones, context."""
     rules = rules_for(timeframe)
-    levels = build_causal_levels(candles, rules)
+    levels, zones = build_causal_structure(candles, rules)
     trading, index_map = trading_candles(candles)
     extrema = restore_extrema(
         find_body_extrema(trading, window=rules.window, min_move_pct=rules.min_move_pct),
@@ -143,5 +184,8 @@ def build_slice(
         "extrema": serialize_extrema(extrema),
         "minor": serialize_extrema(minor),
         "levels": serialize_levels(levels, candles),
-        "summary": summarize(levels, len(candles), len(minor), len(candles) - len(trading)),
+        "zones": serialize_zones(zones, candles),
+        "summary": summarize(
+            levels, zones, len(candles), len(minor), len(candles) - len(trading)
+        ),
     }

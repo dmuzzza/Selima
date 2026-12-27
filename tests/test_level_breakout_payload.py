@@ -44,9 +44,11 @@ def breakout_series() -> list[Candle]:
 def test_the_slice_carries_the_keys_the_page_reads() -> None:
     data = build_slice(breakout_series(), timeframe="4h")
 
-    assert set(data) == {"bars", "extrema", "minor", "levels", "summary"}
+    assert set(data) == {"bars", "extrema", "minor", "levels", "zones", "summary"}
     assert len(data["bars"]) == 61
     assert data["bars"][0][0] == int(START.timestamp() * 1000)
+    assert data["summary"]["zones"] == len(data["zones"])
+    assert all("zone" in level for level in data["levels"])
 
 
 def test_the_summary_counts_what_the_levels_hold() -> None:
