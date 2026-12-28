@@ -167,6 +167,10 @@ p_selima_v8.1/
 │   │   │                                  частичные выходы: `_apply_fill` пишет PartialExit и
 │   │   │                                  средневзвешенный выход на последней части,
 │   │   │                                  `_try_entry` кладёт ExitPlan правила в Trade (ADR-058)
+│   │   ├── split_report.py            [C] отчёт сплита: TradeRow (признаки на баре входа),
+│   │   │                                  Summary, by_month/by_year/by_ticker/by_timeframe,
+│   │   │                                  feature_compare (win против loss, z и lift),
+│   │   │                                  buckets (квантили признака), три слоя PnL (ADR-060)
 │   │   ├── exit_policy.py             [C] ExitPolicy (протокол) + PercentExitPolicy, резолв
 │   │   │                                  TP/SL из config/tp_sl.json, MissingExitPolicyError (ADR-019);
 │   │   │                                  ByRuleExitPolicy — режим by_rule без процентов (ADR-038)
@@ -236,6 +240,8 @@ p_selima_v8.1/
 │   │   ├── swings.py                  [C] экстремумы по телам свечей: пивоты со строгим
 │   │   │                                  сравнением по `left`/`right` барам, отсев мелких
 │   │   │                                  ZigZag-порогом, `provisional` у последнего (ADR-041)
+│   │   ├── split_dashboard.py         [C] самодостаточный HTML-дашборд отчёта сплита:
+│   │   │                                  KPI, SVG помесячно и equity, таблицы, аудит (ADR-060)
 │   │   ├── level_breakout_payload.py [C] payload рабочей страницы уровней: причинные
 │   │   │                                  уровни и зоны стратегии (build_causal_structure)
 │   │   │                                  + бары, экстремумы, minor в формате страницы
@@ -324,6 +330,8 @@ p_selima_v8.1/
 │   ├── test_level_split_tp.py         сплит-тейк (ADR-058): лестница от входа, встречный
 │   │                                  уровень, доли и переносы стопа, стоп первым в баре,
 │   │                                  open-fee один раз, префикс-инвариант частей, аудит
+│   ├── test_split_report.py      отчёт сплита: метрики, разрезы, признаки на баре входа
+│   │                             (будущие бары не двигают), дашборд (ADR-060)
 │   ├── test_causality.py         аудит причинности: канарейки look-ahead (следующий бар, объём бара входа, глобальный максимум), исполнение, паритет
 │   ├── test_check_strategy.py    scripts/check_strategy.py: сэмплирование префиксов, три проверки среза
 │   ├── test_level_breakout_payload.py  payload страницы уровней: ключи среза (в т.ч. zones),
@@ -417,6 +425,9 @@ p_selima_v8.1/
 │                                          причинные уровни стратегии -> payload ->
 │                                          out/situation_levels.html; --tickers/--tf/--bars/--no-data,
 │                                          ADR-056),
+│                                          level_split_report.py (отчёт сплита на полной
+│                                          истории: 20 тикеров × 1h/4h, split против single,
+│                                          комиссии ALL + costs, JSON + HTML-дашборд; ADR-060),
 │                                         check_strategy.py (аудит причинности стратегии на реальных свечах:
 │                                         префикс-инвариант, исполнение, паритет live/backtest;
 │                                         --strategy/--tf/--tickers/--bars/--prefixes/--parity, ADR-055),

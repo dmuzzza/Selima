@@ -14,6 +14,7 @@ env:
   # add paths here as they are cleaned up, never remove them.
   CLEAN_SET: >-
     config/commissions.py
+    scripts/level_split_report.py
     src/backtest/anomaly_reversal.py
     src/backtest/causality.py
     src/backtest/costs.py
@@ -29,6 +30,7 @@ env:
     src/backtest/null_test.py
     src/backtest/portfolio.py
     src/backtest/simulator.py
+    src/backtest/split_report.py
     src/backtest/universe_quality.py
     src/backtest/verdict.py
     src/backtest/walk_forward.py
