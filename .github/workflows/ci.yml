@@ -42,6 +42,7 @@ env:
     src/strategies/anomaly_reversal
     src/strategies/level_breakout
     src/strategies/strategy_registry.py
+    src/strategies/trends_levels
     src/trading/pending_recovery.py
     src/visualization
     tests

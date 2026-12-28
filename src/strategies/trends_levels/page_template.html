@@ -1,0 +1,848 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trends Levels · экстремумы</title>
+<style>
+  :root {
+    --bg: #0d1017;
+    --panel: #151a23;
+    --panel-2: #1b2130;
+    --line: #252c3a;
+    --text: #e6e9ef;
+    --muted: #8b95a7;
+    --res: #f0656b;
+    --sup: #3fb27f;
+    --broken: #6b7280;
+    --accent: #6aa9ff;
+    --up: #2f9e6b;
+    --down: #d94b53;
+    --radius: 10px;
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.25);
+  }
+  * { box-sizing: border-box; }
+  html { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 13px/1.45 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+  }
+  button, input { font: inherit; color: inherit; }
+
+  /* ---------- header ---------- */
+  .bar {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 16px;
+    padding: 12px 18px;
+    border-bottom: 1px solid var(--line);
+    background: linear-gradient(180deg, #131822, #10141c);
+    position: sticky;
+    top: 0;
+    z-index: 5;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; min-width: 210px; }
+  .brand .dot {
+    width: 9px; height: 9px; border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 4px rgba(106,169,255,.15);
+    flex: none;
+  }
+  .brand h1 { font-size: 14px; margin: 0; font-weight: 600; letter-spacing: .2px; }
+  .brand p { margin: 1px 0 0; font-size: 11px; color: var(--muted); }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-left: auto; }
+
+  .seg {
+    display: inline-flex;
+    padding: 3px;
+    gap: 2px;
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+  }
+  .seg button {
+    border: 0; background: transparent; color: var(--muted);
+    padding: 5px 11px; border-radius: 6px; cursor: pointer;
+    transition: background .15s, color .15s;
+    font-weight: 500;
+  }
+  .seg button:hover { color: var(--text); background: rgba(255,255,255,.04); }
+  .seg button[aria-pressed="true"] {
+    background: var(--accent); color: #08111f; font-weight: 650;
+  }
+  .seg button:focus-visible, .ghost:focus-visible, .check input:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px;
+  }
+  .check { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); cursor: pointer; user-select: none; }
+  .check input { accent-color: var(--accent); width: 15px; height: 15px; cursor: pointer; }
+  .check:hover { color: var(--text); }
+  .ghost {
+    background: transparent; border: 1px solid var(--line); color: var(--muted);
+    padding: 6px 12px; border-radius: 8px; cursor: pointer; transition: .15s;
+  }
+  .ghost:hover { color: var(--text); border-color: #38405240; background: rgba(255,255,255,.03); }
+
+  /* ---------- stats ---------- */
+  .stats {
+    flex: none;
+    display: flex; flex-wrap: wrap; gap: 8px;
+    padding: 10px 18px 0;
+  }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; border-radius: 999px;
+    background: var(--panel); border: 1px solid var(--line);
+    color: var(--muted); font-size: 12px; white-space: nowrap;
+  }
+  .pill b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .pill.res b { color: var(--res); }
+  .pill.sup b { color: var(--sup); }
+
+  /* ---------- layout ---------- */
+  .layout {
+    flex: none;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    padding: 12px 18px 16px;
+    height: clamp(460px, calc(100vh - 250px), 900px);
+  }
+  .chart-wrap {
+    position: relative;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  #chart { flex: 1; width: 100%; min-height: 300px; display: block; cursor: crosshair; }
+  #chart.panning { cursor: grabbing; }
+  .empty {
+    position: absolute; inset: 0; display: grid; place-items: center;
+    color: var(--muted); font-size: 13px; background: rgba(13,16,23,.6);
+  }
+  .empty[hidden], .tip[hidden] { display: none; }
+  .tip {
+    position: absolute; pointer-events: none; z-index: 3;
+    background: rgba(10,13,19,.96); border: 1px solid var(--line);
+    border-radius: 8px; padding: 8px 10px; min-width: 168px;
+    box-shadow: var(--shadow); font-variant-numeric: tabular-nums;
+    font-size: 12px; line-height: 1.5;
+  }
+  .tip .t { color: var(--muted); margin-bottom: 3px; }
+  .tip .row { display: flex; justify-content: space-between; gap: 14px; }
+  .tip .row span:first-child { color: var(--muted); }
+  .tip .row.ex span:last-child { color: #ffffff; text-align: right; }
+
+  .legend {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 14px;
+    padding: 8px 12px; border-top: 1px solid var(--line);
+    color: var(--muted); font-size: 11.5px; background: #121721;
+  }
+  .legend .dot {
+    width: 8px; height: 8px; border-radius: 50%; display: inline-block;
+    margin-right: 6px; vertical-align: middle;
+  }
+  .legend .dot.high { background: var(--res); }
+  .legend .dot.low { background: var(--sup); }
+  .legend .dot.minor { background: #ffffff; width: 6px; height: 6px; }
+  .legend .ln { width: 14px; height: 2px; border-radius: 1px; display: inline-block; margin-right: 6px; vertical-align: middle; }
+  .legend .ln.high { background: var(--res); }
+  .legend .ln.low { background: var(--sup); }
+  .legend .sw { width: 14px; height: 3px; border-radius: 2px; display: inline-block; margin-right: 6px; vertical-align: middle; }
+  .legend .sw.high { background: var(--res); }
+  .legend .sw.low { background: var(--sup); }
+  .legend .sw.broken { background: repeating-linear-gradient(90deg, var(--broken) 0 4px, transparent 4px 7px); }
+  .legend .sw.zone { height: 10px; background: rgba(36,160,177,.22); border: 1px solid rgba(36,160,177,.75); }
+  .legend .hint { margin-left: auto; }
+  @media (max-width: 980px) {
+    .layout { height: auto; }
+    .chart-wrap { min-height: 380px; }
+  }
+</style>
+</head>
+<body>
+<header class="bar">
+  <div class="brand">
+    <span class="dot"></span>
+    <div>
+      <h1>Trends Levels</h1>
+      <p id="subtitle">—</p>
+    </div>
+  </div>
+  <div class="controls">
+    <div class="seg" id="tickers" role="group" aria-label="Тикер"></div>
+    <div class="seg" id="timeframes" role="group" aria-label="Таймфрейм"></div>
+    <label class="check"><input type="checkbox" id="minor-on"> мелкие</label>
+    <button class="ghost" id="all" title="A">Вся история</button>
+    <button class="ghost" id="reset" title="R">Сброс вида</button>
+  </div>
+</header>
+
+<div class="stats" id="stats"></div>
+
+<div class="layout">
+  <section class="chart-wrap">
+    <canvas id="chart"></canvas>
+    <div class="tip" id="tip" hidden></div>
+    <div class="empty" id="empty" hidden>Нет свечей для этого среза</div>
+    <div class="legend">
+      <span><i class="dot high"></i>максимум по телам</span>
+      <span><i class="dot low"></i>минимум по телам</span>
+      <span><i class="dot minor"></i>мелкий экстремум</span>
+      <span><i class="ln high"></i>трендовая линия максимумов</span>
+      <span><i class="ln low"></i>трендовая линия минимумов</span>
+      <span><i class="sw high"></i>горизонтальный уровень сопротивления</span>
+      <span><i class="sw low"></i>горизонтальный уровень поддержки</span>
+      <span><i class="sw broken"></i>пробит</span>
+      <span><i class="sw zone"></i>зона близких уровней</span>
+      <span class="hint" id="params"></span>
+    </div>
+  </section>
+</div>
+
+<script>const DATA = /*__DATA__*/ null;</script>
+<script>
+(() => {
+  "use strict";
+
+  const canvas = document.getElementById("chart");
+  const ctx = canvas.getContext("2d");
+  const tip = document.getElementById("tip");
+  const empty = document.getElementById("empty");
+  const tickersBox = document.getElementById("tickers");
+  const tfBox = document.getElementById("timeframes");
+  const minorOn = document.getElementById("minor-on");
+  const statsBox = document.getElementById("stats");
+  const subtitle = document.getElementById("subtitle");
+  const paramsBox = document.getElementById("params");
+
+  /* Opened as a template (no payload substituted) the page must say so instead
+     of drawing an empty chart. Build the page: python -m src.strategies.trends_levels.page */
+  if (!DATA) {
+    empty.textContent = "Это шаблон: соберите страницу — python -m src.strategies.trends_levels.page";
+    empty.hidden = false;
+    return;
+  }
+
+  const PAD = { l: 10, r: 82, t: 14, b: 26 };
+  const COLORS = {
+    res: "#f0656b",
+    sup: "#3fb27f",
+    broken: "#6b7280",
+    up: "#24a0b1",
+    zone: "rgba(36,160,177,.16)",
+    zoneBroken: "rgba(120,128,140,.16)",
+    zoneEdge: "#24a0b1",
+    down: "#ff6464",
+    grid: "rgba(255,255,255,.055)",
+    axis: "#8b95a7",
+    cross: "rgba(255,255,255,.28)",
+    minor: "#ffffff",
+  };
+
+  const fmtTime = new Intl.DateTimeFormat("ru-RU", {
+    timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit",
+    year: "2-digit", hour: "2-digit", minute: "2-digit",
+  });
+  const fmtDay = new Intl.DateTimeFormat("ru-RU", {
+    timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", year: "2-digit",
+  });
+  const fmtHour = new Intl.DateTimeFormat("ru-RU", {
+    timeZone: "Europe/Moscow", hour: "2-digit", minute: "2-digit",
+  });
+  const price = (v) => v.toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  const state = {
+    ticker: DATA.order.tickers[0],
+    tf: DATA.order.timeframes[0],
+    minorOn: false,
+    view: null,
+    hover: null,
+    drag: null,
+  };
+
+  const tickers = DATA.order.tickers;
+  const timeframes = DATA.order.timeframes;
+
+  const slice = () => {
+    const byTicker = DATA.tickers[state.ticker];
+    return byTicker ? byTicker[state.tf] || null : null;
+  };
+
+  /* ---------- layout math ---------- */
+  function measure() {
+    const rect = canvas.getBoundingClientRect();
+    const width = Math.max(200, rect.width || 0);
+    const height = Math.max(320, rect.height || 0);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.max(1, Math.round(width * dpr));
+    canvas.height = Math.max(1, Math.round(height * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const inner = height - PAD.t - PAD.b;
+    /* Two panes: price and volume. */
+    const priceH = Math.max(60, inner * 0.78);
+    const volTop = PAD.t + priceH + 16;
+    return {
+      w: width,
+      h: height,
+      top: PAD.t,
+      bottom: PAD.t + priceH,
+      volTop,
+      volBottom: height - PAD.b,
+    };
+  }
+
+  const plotWidth = (L) => Math.max(10, L.w - PAD.l - PAD.r);
+  const barWidth = (L, a, b) => plotWidth(L) / Math.max(1, b - a + 1);
+  const xOf = (i, L, a, b) => PAD.l + (i - a + 0.5) * barWidth(L, a, b);
+  const yOf = (p, L, lo, hi) => L.bottom - ((p - lo) / (hi - lo || 1)) * (L.bottom - L.top);
+
+  /* The whole history is in the payload; the first screen shows the last
+     `visible` bars, the rest is reached by wheel zoom and drag. */
+  const VISIBLE = (DATA.meta && DATA.meta.visible) || 300;
+
+  function defaultView(sliceLen) {
+    const span = Math.max(1, Math.min(VISIBLE, sliceLen));
+    return [sliceLen - span, sliceLen - 1];
+  }
+
+  function clampView(sliceLen) {
+    let [a, b] = state.view || defaultView(sliceLen);
+    const minSpan = Math.min(20, sliceLen);
+    if (b - a + 1 < minSpan) {
+      const mid = Math.round((a + b) / 2);
+      a = mid - Math.floor(minSpan / 2);
+      b = a + minSpan - 1;
+    }
+    a = Math.max(0, Math.min(a, sliceLen - 1));
+    b = Math.max(0, Math.min(b, sliceLen - 1));
+    if (b - a + 1 < minSpan) {
+      if (a === 0) b = Math.min(sliceLen - 1, minSpan - 1);
+      else a = Math.max(0, b - minSpan + 1);
+    }
+    state.view = [a, b];
+  }
+
+  function niceStep(span, target) {
+    const raw = span / Math.max(1, target);
+    const mag = Math.pow(10, Math.floor(Math.log10(raw || 1)));
+    const norm = raw / mag;
+    const mult = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10;
+    return mult * mag;
+  }
+
+  /* The instruments of a slice: a zone is one band, the levels it holds are
+     not drawn on their own, a level outside a zone is a band of zero width
+     (ADR-057, ADR-066). The drawing reads this one list. */
+  function bandsOf(s) {
+    const bands = [];
+    for (const zone of s.zones || []) {
+      bands.push({
+        zone: true,
+        lo: zone.lo,
+        hi: zone.hi,
+        p: zone.hi,
+        kind: zone.kind,
+        i: zone.i,
+        t: zone.t,
+        pts: zone.pts,
+        breakI: zone.breakI,
+        breakT: zone.breakT,
+        breakP: zone.breakP,
+        dir: zone.dir,
+      });
+    }
+    for (const lv of s.levels || []) {
+      if (lv.zone != null) continue;
+      bands.push({
+        zone: false,
+        lo: lv.p,
+        hi: lv.p,
+        p: lv.p,
+        kind: lv.kind,
+        i: lv.i,
+        t: lv.t,
+        pts: lv.pts,
+        breakI: lv.breakI,
+        breakT: lv.breakT,
+        breakP: lv.breakP,
+        dir: lv.dir,
+      });
+    }
+    return bands;
+  }
+
+  /* ---------- drawing ---------- */
+  function draw() {
+    const s = slice();
+    const L = measure();
+    ctx.clearRect(0, 0, L.w, L.h);
+    if (!s || !s.bars.length) {
+      empty.hidden = false;
+      return;
+    }
+    empty.hidden = true;
+    clampView(s.bars.length);
+    const [a, b] = state.view;
+    const bars = s.bars;
+
+    let lo = Infinity, hi = -Infinity, maxVol = 0;
+    for (let i = a; i <= b; i++) {
+      const bar = bars[i];
+      if (bar[3] < lo) lo = bar[3];
+      if (bar[2] > hi) hi = bar[2];
+      if (bar[5] > maxVol) maxVol = bar[5];
+    }
+    /* Scale follows the candles of the visible window. */
+    const pad = (hi - lo) * 0.06 || hi * 0.01 || 1;
+    lo -= pad; hi += pad;
+
+    /* grid + price axis */
+    const step = niceStep(hi - lo, 6);
+    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "left";
+    for (let p = Math.ceil(lo / step) * step; p <= hi; p += step) {
+      const y = yOf(p, L, lo, hi);
+      ctx.strokeStyle = COLORS.grid;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(PAD.l, Math.round(y) + 0.5);
+      ctx.lineTo(PAD.l + plotWidth(L), Math.round(y) + 0.5);
+      ctx.stroke();
+      ctx.fillStyle = COLORS.axis;
+      ctx.fillText(price(p), PAD.l + plotWidth(L) + 8, y);
+    }
+
+    /* volume */
+    ctx.fillStyle = "rgba(139,149,167,.28)";
+    const bw = barWidth(L, a, b);
+    const volH = Math.max(4, L.volBottom - L.volTop);
+    for (let i = a; i <= b; i++) {
+      const bar = bars[i];
+      const h = maxVol ? (bar[5] / maxVol) * volH : 0;
+      const x = xOf(i, L, a, b);
+      ctx.fillRect(x - bw * 0.32, L.volBottom - h, Math.max(1, bw * 0.64), h);
+    }
+
+    /* candles */
+    const bodyW = Math.max(1, bw * 0.66);
+    for (let i = a; i <= b; i++) {
+      const [, o, h, l, c] = bars[i];
+      const x = xOf(i, L, a, b);
+      const color = c >= o ? COLORS.up : COLORS.down;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(Math.round(x) + 0.5, yOf(h, L, lo, hi));
+      ctx.lineTo(Math.round(x) + 0.5, yOf(l, L, lo, hi));
+      ctx.stroke();
+      const y1 = yOf(Math.max(o, c), L, lo, hi);
+      const y2 = yOf(Math.min(o, c), L, lo, hi);
+      ctx.fillStyle = color;
+      ctx.fillRect(x - bodyW / 2, y1, bodyW, Math.max(1, y2 - y1));
+    }
+
+    /* horizontal levels (ADR-066): the causal geometry of level_breakout, drawn
+       the way the levels page drew it — a line from the first extremum to the
+       confirmed break (or to the last bar while alive), dashed once broken,
+       with a price chip; close levels are one band (a zone) filled in teal. */
+    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.textAlign = "left";
+    for (const lv of bandsOf(s)) {
+      const start = lv.i;
+      const end = lv.breakI !== null ? lv.breakI : bars.length - 1;
+      if (start > b || end < a) continue;
+      const x1 = xOf(Math.max(start, a), L, a, b);
+      const x2 = xOf(Math.min(end, b), L, a, b);
+      const alive = lv.breakI === null;
+      const base = lv.kind === "high" ? COLORS.res : COLORS.sup;
+      const y = lv.zone ? yOf(lv.hi, L, lo, hi) : yOf(lv.p, L, lo, hi);
+      if (lv.zone) {
+        const top = yOf(lv.hi, L, lo, hi);
+        const bottom = yOf(lv.lo, L, lo, hi);
+        ctx.fillStyle = alive ? COLORS.zone : COLORS.zoneBroken;
+        ctx.globalAlpha = 1;
+        ctx.fillRect(x1, top, Math.max(1, x2 - x1), Math.max(1, bottom - top));
+        ctx.globalAlpha = alive ? 0.9 : 0.4;
+        ctx.strokeStyle = alive ? COLORS.zoneEdge : COLORS.broken;
+        ctx.lineWidth = 1;
+        ctx.setLineDash(alive ? [] : [4, 4]);
+        ctx.strokeRect(
+          Math.round(x1) + 0.5,
+          Math.round(top) + 0.5,
+          Math.max(1, Math.round(x2 - x1)),
+          Math.max(1, Math.round(bottom - top))
+        );
+        ctx.setLineDash([]);
+      } else {
+        ctx.strokeStyle = alive ? base : COLORS.broken;
+        ctx.globalAlpha = alive ? 0.85 : 0.45;
+        ctx.lineWidth = alive ? 1.4 : 1;
+        ctx.setLineDash(alive ? [] : [4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(x1, Math.round(y) + 0.5);
+        ctx.lineTo(x2, Math.round(y) + 0.5);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      if (alive) {
+        const label = lv.zone ? price(lv.lo) + "–" + price(lv.hi) : price(lv.p);
+        const tw = ctx.measureText(label).width;
+        const plotRight = PAD.l + plotWidth(L);
+        let lx = Math.min(x2, plotRight) - tw - 8;
+        if (lx < x1 + 4) lx = Math.min(x1 + 4, plotRight - tw - 8);
+        ctx.globalAlpha = 0.94;
+        ctx.fillStyle = "#0d1017";
+        ctx.fillRect(lx - 4, y - 8, tw + 8, 15);
+        ctx.fillStyle = lv.zone ? COLORS.zoneEdge : base;
+        ctx.fillText(label, lx, y);
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    /* minor extrema: white dots only, drawn under the major ones. */
+    if (state.minorOn && s.minor) {
+      for (const ex of s.minor) {
+        if (ex.i < a || ex.i > b) continue;
+        const x = xOf(ex.i, L, a, b);
+        const y = yOf(ex.p, L, lo, hi);
+        ctx.beginPath();
+        ctx.arc(x, y, 2.1, 0, Math.PI * 2);
+        ctx.fillStyle = COLORS.minor;
+        ctx.fill();
+      }
+    }
+
+    /* trend lines (ADR-065): a pair of same-kind extrema, two points solid.
+       After the second point the line continues in the same direction dashed,
+       until the break bar (opposite-colour candle closing beyond it) or the
+       last bar when it is still alive. Several pairs may end at one extremum:
+       the dashed fan is merged into ONE extension per second point, the mean
+       of its pairs (`s.extensions`). Both are known from the confirmation bar
+       of the second point, and the dashed part is clipped at the right edge
+       of the view: the chart must not show what the model cannot know yet.
+       The colour is the colour of its extrema. */
+    if (s.lines) {
+      ctx.lineWidth = 1;
+      for (const line of s.lines) {
+        const [i0, i1, p0, p1, confirm, , kind] = line;
+        if (confirm > b) continue;
+        if (i1 < a || i0 > b) continue;
+        ctx.strokeStyle = kind === "high" ? COLORS.res : COLORS.sup;
+        ctx.globalAlpha = 0.3;
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.moveTo(xOf(i0, L, a, b), yOf(p0, L, lo, hi));
+        ctx.lineTo(xOf(i1, L, a, b), yOf(p1, L, lo, hi));
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+    if (s.extensions) {
+      ctx.lineWidth = 1;
+      for (const ext of s.extensions) {
+        const [i1, p1, slope, , kind, end] = ext;
+        if (i1 > b) continue;
+        const extEnd = Math.min(end, b);
+        if (extEnd <= i1) continue;
+        const pEnd = p1 + slope * (extEnd - i1);
+        ctx.strokeStyle = kind === "high" ? COLORS.res : COLORS.sup;
+        ctx.globalAlpha = 0.3;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(xOf(i1, L, a, b), yOf(p1, L, lo, hi));
+        ctx.lineTo(xOf(extEnd, L, a, b), yOf(pEnd, L, lo, hi));
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+    }
+
+    /* major extrema: body highs and lows confirmed by the window on both sides. */
+    for (const ex of s.extrema) {
+      if (ex.i < a || ex.i > b) continue;
+      const x = xOf(ex.i, L, a, b);
+      const y = yOf(ex.p, L, lo, hi);
+      ctx.beginPath();
+      ctx.arc(x, y, 3.4, 0, Math.PI * 2);
+      ctx.fillStyle = ex.kind === "high" ? COLORS.res : COLORS.sup;
+      ctx.fill();
+      ctx.strokeStyle = "rgba(8,10,14,.85)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    /* time axis */
+    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.fillStyle = COLORS.axis;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    const tickEvery = Math.max(1, Math.ceil((b - a + 1) / 7));
+    for (let i = a; i <= b; i += tickEvery) {
+      const x = xOf(i, L, a, b);
+      const date = new Date(bars[i][0]);
+      const label = state.tf === "1d" ? fmtDay.format(date) : fmtHour.format(date);
+      ctx.fillText(label, Math.min(Math.max(x, PAD.l + 20), PAD.l + plotWidth(L) - 20), L.h - PAD.b + 6);
+    }
+
+    /* crosshair */
+    if (state.hover) {
+      const { i, y } = state.hover;
+      const x = xOf(i, L, a, b);
+      ctx.strokeStyle = COLORS.cross;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(x + 0.5, L.top);
+      ctx.lineTo(x + 0.5, L.volBottom);
+      ctx.moveTo(PAD.l, y + 0.5);
+      ctx.lineTo(PAD.l + plotWidth(L), y + 0.5);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const value = lo + ((L.bottom - y) / (L.bottom - L.top)) * (hi - lo);
+      ctx.fillStyle = "#0d1017";
+      ctx.fillRect(PAD.l + plotWidth(L) + 2, y - 9, 78, 18);
+      ctx.strokeStyle = COLORS.cross;
+      ctx.strokeRect(PAD.l + plotWidth(L) + 2.5, y - 8.5, 77, 17);
+      ctx.fillStyle = "#e6e9ef";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(price(value), PAD.l + plotWidth(L) + 8, y);
+    }
+  }
+
+  /* ---------- tooltip ---------- */
+  function updateTip(evt) {
+    const s = slice();
+    if (!s || !s.bars.length || !state.hover) { tip.hidden = true; return; }
+    const bar = s.bars[state.hover.i];
+    const date = new Date(bar[0]);
+    const bull = bar[4] >= bar[1];
+    tip.innerHTML =
+      '<div class="t">' + fmtTime.format(date) + "</div>" +
+      '<div class="row"><span>O</span><span>' + price(bar[1]) + "</span></div>" +
+      '<div class="row"><span>H</span><span>' + price(bar[2]) + "</span></div>" +
+      '<div class="row"><span>L</span><span>' + price(bar[3]) + "</span></div>" +
+      '<div class="row"><span>C</span><span style="color:' + (bull ? COLORS.up : COLORS.down) + '">' + price(bar[4]) + "</span></div>" +
+      '<div class="row"><span>V</span><span>' + Math.round(bar[5]).toLocaleString("ru-RU") + "</span></div>";
+    const extrema = state.minorOn ? s.extrema.concat(s.minor || []) : s.extrema;
+    for (const ex of extrema) {
+      if (ex.i !== state.hover.i) continue;
+      const label = (ex.kind === "high" ? "максимум" : "минимум") +
+        (s.minor && s.minor.includes(ex) ? " мелкий" : "");
+      const confirm = ex.confirm == null ? "" :
+        " · подтв. " + fmtTime.format(new Date(s.bars[ex.confirm][0]));
+      tip.innerHTML += '<div class="row ex"><span>' + label + '</span><span>' +
+        price(ex.p) + confirm + "</span></div>";
+    }
+    /* An extremum becomes known `window` bars after its bar: show what was
+       confirmed on the hovered bar, the strategy cannot use it earlier. */
+    for (const ex of s.extrema) {
+      if (ex.confirm !== state.hover.i) continue;
+      tip.innerHTML += '<div class="row ex"><span>подтв. ' +
+        (ex.kind === "high" ? "максимум" : "минимум") + '</span><span>' + price(ex.p) + "</span></div>";
+    }
+    tip.hidden = false;
+    const rect = canvas.getBoundingClientRect();
+    const x = evt.clientX - rect.left;
+    const y = evt.clientY - rect.top;
+    const w = tip.offsetWidth, h = tip.offsetHeight;
+    tip.style.left = (x + w + 18 > rect.width ? x - w - 14 : x + 14) + "px";
+    tip.style.top = Math.max(6, Math.min(y - h / 2, rect.height - h - 6)) + "px";
+  }
+
+  function indexAt(clientX) {
+    const s = slice();
+    if (!s) return null;
+    const L = measure();
+    const [a, b] = state.view;
+    const rect = canvas.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const idx = a + Math.floor((x - PAD.l) / barWidth(L, a, b));
+    if (idx < a || idx > b) return null;
+    return Math.max(0, Math.min(s.bars.length - 1, idx));
+  }
+
+  /* ---------- ui ---------- */
+  function chip(label, pressed, onClick, title) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = label;
+    b.setAttribute("aria-pressed", String(pressed));
+    if (title) b.title = title;
+    b.addEventListener("click", onClick);
+    return b;
+  }
+
+  function renderSegments() {
+    tickersBox.replaceChildren(...tickers.map((t) =>
+      chip(t, t === state.ticker, () => { state.ticker = t; state.view = null; sync(); })));
+    tfBox.replaceChildren(...timeframes.map((tf) =>
+      chip(tf, tf === state.tf, () => { state.tf = tf; state.view = null; sync(); })));
+  }
+
+  function renderStats() {
+    const s = slice();
+    if (!s || !s.bars.length) { statsBox.replaceChildren(); return; }
+    const sm = s.summary;
+    const last = new Date(s.bars[s.bars.length - 1][0]);
+    const items = [
+      ["Баров", s.bars.length],
+      ["Экстремумов", sm.extrema],
+      ["Максимумов", sm.highs, "res"],
+      ["Минимумов", sm.lows, "sup"],
+      ["Линий", sm.lines],
+      ["Продолжений", sm.extensions],
+      ["Продолжений пробито", sm.extensions_broken],
+      ["Уровней", sm.levels],
+      ["Живых", sm.levels_alive],
+      ["Зон", sm.zones],
+    ];
+    if (state.minorOn && sm.minor) items.push(["Мелких", sm.minor]);
+    if (sm.weekend) items.push(["Выходных убрано", sm.weekend]);
+    if (sm.anomalous) items.push(["Аномальных", sm.anomalous]);
+    statsBox.replaceChildren(...items.map(([label, value, cls]) => {
+      const el = document.createElement("span");
+      el.className = "pill" + (cls ? " " + cls : "");
+      el.innerHTML = label + " <b>" + value + "</b>";
+      return el;
+    }));
+    subtitle.textContent = state.ticker + " · " + state.tf + " · последний бар " + fmtTime.format(last);
+    paramsBox.textContent =
+      "экстремумы по телам: окно " + sm.window + " баров, ход " + sm.min_move_pct +
+      "% · мелкие: окно " + sm.minor_window + ", ход " + sm.minor_min_move_pct +
+      "% · экстремум подтверждается через " + sm.window + " баров после него" +
+      " · линии: все пары одного вида, угол " + sm.line_min_angle_deg + "–" +
+      sm.line_max_angle_deg + "° от данных (" + sm.line_angle_scale_pct_per_bar +
+      "%/бар = 45°), зум на угол не влияет · high только вниз, low только вверх," +
+      " линия не строится, если между точками её пробили (зелёная — красной" +
+      " свечой вниз, красная — зелёной вверх), после второй точки — одно штриховое" +
+      " продолжение на точку (средний наклон её линий) до пробоя" +
+      " · уровни: причинные (level_breakout), пробой " + sm.level_break_pct +
+      "%, слияние " + sm.level_merge_tolerance_pct + "%, охват " +
+      sm.level_max_span_bars + " баров; только геометрия, сделок нет" +
+      (sm.weekend ? " · выходные бары исключены из ряда" : "");
+  }
+
+  function sync() {
+    renderSegments();
+    renderStats();
+    draw();
+  }
+
+  /* ---------- interactions ---------- */
+  canvas.addEventListener("mousemove", (evt) => {
+    if (state.drag) {
+      const s = slice();
+      if (!s) return;
+      const L = measure();
+      const bw = barWidth(L, state.view[0], state.view[1]);
+      const shift = Math.round((state.drag.x - evt.clientX) / bw);
+      const span = state.drag.b - state.drag.a;
+      let a = state.drag.a + shift;
+      a = Math.max(0, Math.min(a, s.bars.length - 1 - span));
+      state.view = [a, a + span];
+      draw();
+      tip.hidden = true;
+      return;
+    }
+    const idx = indexAt(evt.clientX);
+    const rect = canvas.getBoundingClientRect();
+    state.hover = idx === null ? null : { i: idx, y: evt.clientY - rect.top };
+    draw();
+    updateTip(evt);
+  });
+
+  canvas.addEventListener("mouseleave", () => {
+    state.hover = null;
+    tip.hidden = true;
+    draw();
+  });
+
+  canvas.addEventListener("mousedown", (evt) => {
+    const s = slice();
+    if (!s) return;
+    state.drag = { x: evt.clientX, a: state.view[0], b: state.view[1] };
+    canvas.classList.add("panning");
+  });
+
+  window.addEventListener("mouseup", () => {
+    state.drag = null;
+    canvas.classList.remove("panning");
+  });
+
+  canvas.addEventListener("wheel", (evt) => {
+    const s = slice();
+    if (!s || !s.bars.length) return;
+    evt.preventDefault();
+    const L = measure();
+    const [a, b] = state.view;
+    const rect = canvas.getBoundingClientRect();
+    const ratio = Math.min(0.95, Math.max(0.05, (evt.clientX - rect.left - PAD.l) / plotWidth(L)));
+    const anchor = a + ratio * (b - a);
+    const factor = evt.deltaY > 0 ? 1.18 : 1 / 1.18;
+    const span = Math.max(20, Math.min(s.bars.length, Math.round((b - a + 1) * factor)));
+    let na = Math.round(anchor - ratio * (span - 1));
+    na = Math.max(0, Math.min(na, s.bars.length - span));
+    state.view = [na, na + span - 1];
+    draw();
+  }, { passive: false });
+
+  minorOn.addEventListener("change", () => {
+    state.minorOn = minorOn.checked;
+    renderStats();
+    draw();
+  });
+
+  document.getElementById("reset").addEventListener("click", () => {
+    state.view = null;
+    draw();
+  });
+
+  document.getElementById("all").addEventListener("click", () => {
+    const s = slice();
+    if (!s || !s.bars.length) return;
+    state.view = [0, s.bars.length - 1];
+    draw();
+  });
+
+  document.addEventListener("keydown", (evt) => {
+    if (evt.target && /^(INPUT|TEXTAREA|SELECT)$/.test(evt.target.tagName)) return;
+    const map = { "1": 0, "2": 1, "3": 2, "4": 3 };
+    if (evt.key in map && tickers[map[evt.key]]) {
+      state.ticker = tickers[map[evt.key]];
+      state.view = null; sync(); return;
+    }
+    const tfKey = evt.key.toLowerCase();
+    const tfMap = { h: "1h", "4": "4h", d: "1d" };
+    if (tfMap[tfKey] && timeframes.includes(tfMap[tfKey])) {
+      state.tf = tfMap[tfKey];
+      state.view = null; sync(); return;
+    }
+    if (tfKey === "r") { state.view = null; draw(); }
+    if (tfKey === "a") {
+      const s = slice();
+      if (s && s.bars.length) { state.view = [0, s.bars.length - 1]; draw(); }
+    }
+  });
+
+  new ResizeObserver(() => draw()).observe(canvas);
+
+  sync();
+})();
+</script>
+</body>
+</html>

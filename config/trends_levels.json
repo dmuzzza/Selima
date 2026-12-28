@@ -1,0 +1,61 @@
+{
+  "version": "1",
+  "description": "Trends Levels strategy workspace (ADR-064): body-extrema rules for the strategy and its page. Entry and exit rules are not defined yet; numbers live here until the model is set.",
+  "strategy": "trends_levels",
+  "extrema": {
+    "window": 15,
+    "exclude_weekend": true,
+    "timeframes": {
+      "1h": {
+        "min_move_pct": 0.8
+      },
+      "4h": {
+        "min_move_pct": 1.5
+      },
+      "1d": {
+        "min_move_pct": 2.5
+      }
+    },
+    "minor": {
+      "window": 5,
+      "timeframes": {
+        "1h": {
+          "min_move_pct": 0.4
+        },
+        "4h": {
+          "min_move_pct": 0.6
+        },
+        "1d": {
+          "min_move_pct": 1.2
+        }
+      }
+    }
+  },
+  "lines": {
+    "min_angle_deg": 20.0,
+    "max_angle_deg": 80.0,
+    "angle_scale_pct_per_bar": 0.05,
+    "note": "The angle is measured from the data, not from the screen: 0.05 %/bar of slope is 45 degrees, zoom does not change it (ADR-065)."
+  },
+  "levels": {
+    "merge_tolerance_pct": 0.4,
+    "max_span_bars": 150,
+    "timeframes": {
+      "1h": {
+        "break_pct": 0.1
+      },
+      "4h": {
+        "break_pct": 0.3
+      },
+      "1d": {
+        "break_pct": 0.5
+      }
+    },
+    "note": "Horizontal levels: causal builder of level_breakout (ADR-054, ADR-057, ADR-059) with the same window and min_move_pct as extrema; break_pct, merge_tolerance_pct and max_span_bars live here. Geometry only, no trades (ADR-066)."
+  },
+  "position": {
+    "initial_balance": 100000.0,
+    "position_size_percent": 100.0,
+    "allow_short": true
+  }
+}

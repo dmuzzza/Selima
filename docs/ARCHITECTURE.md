@@ -82,6 +82,9 @@ p_selima_v8.1/
 │   │                                      платёжных дней по 83 тикерам (ADR-025, ADR-036)
 │   ├── tp_sl.json                     [C] TP/SL по стратегиям + version/sha256; нет ключа — ошибка (ADR-019)
 │   ├── level_breakout.json          [C] параметры модели уровней: окно, пороги, стоп, TP, фильтры (ADR-054)
+│   ├── trends_levels.json           [C] параметры стратегии trends_levels: окно и порог хода, угол линий (20–80°, масштаб 0.05 %/бар = 45°)
+│   │                                    экстремумов по ТФ, мелкий масштаб (ADR-064); блок levels — break_pct,
+│   │                                    слияние и охват горизонтальных уровней (ADR-066)
 │   └── power_universe.json            [C] зафиксированная вселенная событийной идеи: правило,
 │                                          список тикеров, sha256 списка (ADR-033); v2 — 71 тикер
 │                                          после правил (а)-(б), исключения в поле `quality`
@@ -131,6 +134,17 @@ p_selima_v8.1/
 │   │   │                                  ADR-038, выходы через by_rule; live запрещён кодом (T2-28)
 │   │   ├── level_breakout/             [C] пробой горизонтального уровня: config.py, strategy.py —
 │   │   │                                  причинная сборка уровней, выходы через by_rule; live запрещён (ADR-054)
+│   │   ├── trends_levels/              [C] рабочее пространство стратегии (ADR-064): config.py,
+│   │   │                                  extrema.py (причинные экстремумы по телам, `confirm = run_end + window`),
+│   │   │                                  lines.py (трендовые линии между экстремумами одного вида,
+│   │   │                                  угол 20–80° от данных, пробой противоположной свечой,
+│   │   │                                  одно штриховое продолжение на вторую точку до пробоя, ADR-065;
+│   │   │                                  горизонтальные уровни и зоны — причинный build_causal_structure
+│   │   │                                  (только геометрия, без сделок), ADR-066),
+│   │   │                                  strategy.py (detect_signals пока пуст), page.py + page_template.html —
+│   │   │                                  страница «свечи, экстремумы и трендовые линии» без уровней,
+│   │   │                                  зон и сделок (выходные бары исключены из ряда и графика);
+│   │   │                                  trends_levels.html и trends_levels_data.json генерируются и в git не идут
 │   │   └── dual_ma_crossover_after_testing/  [C] пакет: config.py (TP/SL по тикерам), strategy.py
 │   │
 │   ├── sma_crossover/                 [L] КОПИЯ src/strategies/sma_crossover/ (идентична)
@@ -337,6 +351,10 @@ p_selima_v8.1/
 │   ├── test_level_breakout_payload.py  payload страницы уровней: ключи среза (в т.ч. zones),
 │   │                                  pts, breakP = close пробойного бара, --no-data
 │   ├── test_situation_levels.py  сборка страницы уровней: подстановка payload, ошибки плейсхолдера/JSON/ключей
+│   ├── test_trends_levels.py     рабочее пространство trends_levels (ADR-064, ADR-065): причинные экстремумы, трендовые линии
+│   │                                  (confirm = конец серии равных тел + window, префикс-инвариант,
+│   │                                  аномальные бары), конфиг по ТФ, контракт стратегии и паритет путей,
+│   │                                  страница без механики уровней
 │   ├── test_lookahead_ast.py     AST-префильтр: каждое правило на паттерне и на честном коде, пакет level_breakout — 0 high
 │   ├── test_null_test.py              null-тест: случайные входы, контроль без издержек, вердикты
 │   ├── test_heatmap.py                heatmap: скоринг в bps, все ветки плато, train-изоляция, отчёты
@@ -539,6 +557,7 @@ PostgreSQL (`PgLiveTradeRepository` / `PgStopOrderRepository`). SQLite-репо�
 | `TradeSimulator` | `Candle`, `Signal`, `Trade`, `CostModel`, `ExitPolicy` | `BaseStrategy.execute_trades()` |
 | `ExitPolicy` (`exit_policy.py`) | `config/tp_sl.json` | `TradeSimulator`, `BaseStrategy` |
 | `LevelBreakout` (`level_breakout.py`) | `src/visualization/situation.py` (экстремумы, торговые бары), `config/level_breakout.json` | `level_breakout`-стратегия (ADR-054) |
+| `TrendsLevels` (`trends_levels/extrema.py`, `page.py`) | `src/visualization/situation.py` (`find_body_extrema`, `trading_candles`), `config/trends_levels.json` | `trends_levels`-стратегия и её страница (ADR-064) |
 | `WalkForward` / `Heatmap` (`walk_forward.py`, `heatmap.py`) | runner стратегии, `config/validation.json` | `scripts/walk_forward.py`, `scripts/heatmap.py` |
 | `Portfolio` (`portfolio.py`) | runner стратегии, `config/portfolio.json`, `config/costs.json` | `scripts/portfolio_run.py` |
 | `Dividends` (`dividends.py`) | `config/dividends.json`, `config/validation.json` (секция `dividends`), свечи | `portfolio.py`, `scripts/portfolio_run.py`, `scripts/verdict.py` |

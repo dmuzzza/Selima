@@ -1,11 +1,12 @@
 {
-  "version": "3",
+  "version": "4",
   "notes": [
     "TP/SL percentages per strategy. A missing key is an error: there is no default (ADR-019).",
     "dual_ma_crossover_after_testing: per-ticker table, timeframe -> ticker. Only the timeframes listed here are tradable.",
     "sma_crossover and template: per-timeframe table, one pair for every instrument.",
     "anomaly_reversal: by_rule — a bar-level exit rule (time exit, close-based stop) instead of percentages (ADR-038).",
     "level_breakout: by_rule — stop at the broken level, take profit by timeframe; the numbers live in config/level_breakout.json (ADR-054).",
+    "trends_levels: workspace placeholder (ADR-064) — the exit rule is not designed yet; the block only keeps the strategy constructible, replace it when the model is set.",
     "Values were moved 1:1 from the strategy DEFAULT_CONFIG dicts; the T3-4 baseline must match to the kopeck."
   ],
   "strategies": {
@@ -61,6 +62,14 @@
       }
     },
     "level_breakout": {
+      "mode": "by_rule",
+      "by_timeframe": {
+        "1h": { "rule": "level_split_tp" },
+        "4h": { "rule": "level_split_tp" },
+        "1d": { "rule": "level_split_tp" }
+      }
+    },
+    "trends_levels": {
       "mode": "by_rule",
       "by_timeframe": {
         "1h": { "rule": "level_split_tp" },

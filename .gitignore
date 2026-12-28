@@ -58,6 +58,9 @@ debug/charts/
 *.rej
 logs/
 out/
+# Generated page of the trends_levels strategy: template and builder are in git
+src/strategies/trends_levels/trends_levels.html
+src/strategies/trends_levels/trends_levels_data.json
 report.html
 data/
 !data/.gitkeep
