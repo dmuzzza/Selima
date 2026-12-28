@@ -18,7 +18,7 @@ the caller (``scripts/check_strategy.py`` reads the real bars from the database)
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Protocol
@@ -256,21 +256,51 @@ def _strategy_bar_duration(strategy: object) -> timedelta | None:
     return None
 
 
+def _entry_has_signal(
+    signals: Sequence[Signal],
+    signal_type: str,
+    entry_index: int,
+    bars: list[Candle],
+    entry_bars: Callable[[Candle], bool] | None,
+) -> bool:
+    """True when a signal of this direction may be filled on `entry_index`.
+
+    The plain rule is the bar right after the signal. When the strategy declares
+    excluded bars (`entry_bars`, e.g. weekend sessions), an entry delayed over
+    excluded bars only is allowed: the signal stays pending until the first
+    allowed bar.
+    """
+    for item in signals:
+        if item.signal_type != signal_type or item.candle_index >= entry_index:
+            continue
+        if item.candle_index == entry_index - 1:
+            return True
+        if entry_bars is None or not entry_bars(bars[entry_index]):
+            continue
+        if all(
+            not entry_bars(bars[index])
+            for index in range(item.candle_index + 1, entry_index)
+        ):
+            return True
+    return False
+
+
 def execution_violations(
     trades: Sequence[Trade],
     signals: Sequence[Signal],
     candles: Sequence[Candle],
     *,
     bar_duration: timedelta | None = None,
+    entry_bars: Callable[[Candle], bool] | None = None,
 ) -> list[ExecutionViolation]:
     """Trades that could not be filled the way they are recorded (ADR-012).
 
     Entry is a market order on the open of the bar after the signal; the exit is
-    stamped with the close of the bar that triggered it.
+    stamped with the close of the bar that triggered it. `entry_bars` is the
+    strategy hook: bars where an entry may be filled (None means every bar).
     """
     bars = list(candles)
     duration = bar_duration if bar_duration is not None else infer_bar_duration(bars)
-    source = {(item.candle_index, item.signal_type) for item in signals}
     violations: list[ExecutionViolation] = []
 
     for trade in trades:
@@ -300,7 +330,9 @@ def execution_violations(
                     f"{trade.raw_entry_price} vs bar open {entry_bar.open}",
                 )
             )
-        if (trade.entry_index - 1, trade.signal_type) not in source:
+        if not _entry_has_signal(
+            signals, trade.signal_type, trade.entry_index, bars, entry_bars
+        ):
             violations.append(
                 ExecutionViolation(
                     trade.trade_id,
@@ -406,7 +438,13 @@ def audit_causality(
     if duration is None:
         duration = infer_bar_duration(bars)
     trades = strategy.execute_trades(bars)
-    execution = execution_violations(trades, signals, bars, bar_duration=duration)
+    execution = execution_violations(
+        trades,
+        signals,
+        bars,
+        bar_duration=duration,
+        entry_bars=getattr(strategy, "entry_bar", None),
+    )
     return CausalityReport(
         lengths_checked=checked,
         signals=len(signals),

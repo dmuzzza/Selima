@@ -39,6 +39,8 @@ from src.strategies.base_strategy import PartialExit, Signal, Trade
 
 # entry_filter(candle_index, candle, signal) -> True to allow the entry
 EntryFilter = Callable[[int, Candle, Signal], bool]
+# entry_bars(candle) -> True if an entry may be filled on this bar
+EntryBars = Callable[[Candle], bool]
 # on_close(trade, balance_at_entry) -> None; fills pnl_abs/pnl_percent on the trade
 CloseHandler = Callable[[Trade, float], None]
 
@@ -65,6 +67,7 @@ class TradeSimulator:
         sizing: SizingRules,
         on_close: CloseHandler,
         entry_filter: EntryFilter | None = None,
+        entry_bars: EntryBars | None = None,
         allow_short: bool = True,
         bar_duration: timedelta | None = None,
         costs: CostModel | None = None,
@@ -77,6 +80,11 @@ class TradeSimulator:
         self.sizing = sizing
         self.on_close = on_close
         self.entry_filter = entry_filter
+        # Bars where an entry may be filled. None keeps the rule "the bar right
+        # after the signal"; a strategy may exclude bars (weekend sessions for
+        # trends_levels), and a signal stays pending while only excluded bars
+        # separate it from the entry bar.
+        self.entry_bars = entry_bars
         self.allow_short = allow_short
         # Duration of one candle: exit_time is reported as the close of the bar
         # that triggered the exit. None keeps the raw candle open time.
@@ -130,7 +138,9 @@ class TradeSimulator:
             if current is None:
                 if last_exit_index is not None and candle_idx <= last_exit_index + wait_bars:
                     continue
-                current = self._try_entry(candle_idx, candle, signals, balance, trade_id)
+                current = self._try_entry(
+                    candle_idx, candle, candles, signals, balance, trade_id
+                )
                 if current is not None:
                     trade_id += 1
 
@@ -285,17 +295,44 @@ class TradeSimulator:
             return "TP", "TP", trade.tp_level
         return None
 
+    def _entry_ready(
+        self,
+        signal: Signal,
+        candle_idx: int,
+        candle: Candle,
+        candles: list[Candle],
+    ) -> bool:
+        """True when the signal may be filled on this bar.
+
+        Without `entry_bars` the rule is the plain one: the bar right after the
+        signal. With it, an entry is delayed while only excluded bars (e.g.
+        weekend sessions) separate the signal from the first allowed bar; a
+        signal whose next bar is excluded is not lost, it waits for the open of
+        the next allowed bar.
+        """
+        if self.entry_bars is None:
+            return signal.candle_index == candle_idx - 1
+        if signal.candle_index >= candle_idx or not self.entry_bars(candle):
+            return False
+        if signal.candle_index == candle_idx - 1:
+            return True
+        return all(
+            not self.entry_bars(candles[index])
+            for index in range(signal.candle_index + 1, candle_idx)
+        )
+
     def _try_entry(
         self,
         candle_idx: int,
         candle: Candle,
+        candles: list[Candle],
         signals: list[Signal],
         balance: float,
         trade_id: int,
     ) -> Trade | None:
         """Open a trade on the candle that follows the signal candle."""
         for signal in signals:
-            if signal.candle_index != candle_idx - 1:
+            if not self._entry_ready(signal, candle_idx, candle, candles):
                 continue
             if signal.signal_type == "BEARISH" and not self.allow_short:
                 continue

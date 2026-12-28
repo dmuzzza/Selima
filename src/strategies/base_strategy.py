@@ -359,6 +359,17 @@ class BaseStrategy(ABC):
         """
         return True
 
+    def entry_bar(self, candle: Candle) -> bool:
+        """Бар, на котором допускается исполнение входа (хук для подклассов).
+
+        По умолчанию вход разрешён на любом баре: сигнал исполняется на
+        следующей свече. Стратегия, у которой часть баров не входит в модель
+        (например, выходные у `trends_levels`), возвращает здесь False, и
+        сигнал ждёт открытия первого разрешённого бара — в бэктесте и в live
+        одинаково (симулятор и аудит причинности читают этот же хук).
+        """
+        return True
+
     def execute_trades(self, candles: List[Candle]) -> List[Trade]:
         """
         Симулировать торговлю на основе сигналов (общий движок для всех стратегий).
@@ -390,6 +401,13 @@ class BaseStrategy(ABC):
             ),
             on_close=self._calculate_pnl,
             entry_filter=self.entry_filter,
+            # A strategy that declares excluded bars gets a delayed entry over
+            # them; the default hook (every bar allowed) keeps the plain rule.
+            entry_bars=(
+                None
+                if type(self).entry_bar is BaseStrategy.entry_bar
+                else self.entry_bar
+            ),
             allow_short=self.allow_short,
             bar_duration=self._bar_duration(),
             # Sensitivity only: TP/SL from the paid price instead of the raw open.

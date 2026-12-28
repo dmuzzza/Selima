@@ -10,19 +10,27 @@ from pathlib import Path
 
 import pytest
 
-from src.backtest.causality import audit_causality, live_parity_violations
+from src.backtest.causality import audit_causality, execution_violations, live_parity_violations
 from src.backtest.level_breakout import LevelRules, build_causal_structure
 from src.market_data.models import Candle
 from src.strategies.strategy_registry import get_available_strategies, get_strategy_class
 from src.strategies.trends_levels import TrendsLevelsStrategy
+from src.strategies.trends_levels.analysis import analyze_series, build_report_payload
 from src.strategies.trends_levels.config import (
     TrendsLevelsConfigError,
+    get_config,
     get_default_config,
 )
 from src.strategies.trends_levels.extrema import (
     CausalExtremum,
     find_causal_extrema,
     without_weekend,
+)
+from src.strategies.trends_levels.indicators import (
+    ema_series,
+    macd_series,
+    rsi_series,
+    volume_ratio,
 )
 from src.strategies.trends_levels.lines import (
     build_trend_lines,
@@ -37,6 +45,16 @@ from src.strategies.trends_levels.page import (
     load_payload,
     main,
 )
+from src.strategies.trends_levels.report import (
+    PLACEHOLDER as REPORT_PLACEHOLDER,
+)
+from src.strategies.trends_levels.report import (
+    TEMPLATE_PATH as REPORT_TEMPLATE_PATH,
+)
+from src.strategies.trends_levels.report import (
+    main as report_main,
+)
+from src.strategies.trends_levels.signals import scan_signals
 
 START = datetime(2026, 1, 5, 10)  # Monday
 PAYLOAD = {"order": {"tickers": ["SBER"]}, "meta": {"visible": 300}, "tickers": {}}
@@ -248,24 +266,15 @@ def test_the_live_methods_are_inherited() -> None:
         assert name not in TrendsLevelsStrategy.__dict__
 
 
-def test_no_signals_until_the_entry_rule_is_defined() -> None:
-    strategy = TrendsLevelsStrategy("4h")
-    candles = wave_candles(120)
-
-    assert strategy.detect_signals(candles) == []
-    assert strategy.check_last_signal(candles) is None
-    assert strategy.execute_trades(candles) == []
-    assert strategy.min_candles == 2 * strategy.window + 2
-
-
-def test_the_workspace_is_causal_on_both_paths() -> None:
-    """No rule yet, but the audit runs on real series and must stay clean."""
+def test_the_strategy_is_causal_on_both_paths() -> None:
+    """The audit runs on a synthetic series and must stay clean."""
     strategy = TrendsLevelsStrategy("4h")
     candles = wave_candles(120)
 
     report = audit_causality(strategy, candles)
     assert report.clean
     assert live_parity_violations(strategy, candles) == []
+    assert strategy.min_candles == 2 * strategy.window + 2
 
 
 # ── page ──────────────────────────────────────────────────────────────────────
@@ -697,6 +706,350 @@ def test_main_writes_the_page(tmp_path: Path) -> None:
     out = tmp_path / "out" / "page.html"
 
     code = main(
+        ["--no-data", "--template", str(template), "--data", str(payload), "--out", str(out)]
+    )
+
+    assert code == 0
+    assert out.read_text(encoding="utf-8") == "<p>const DATA = " + json.dumps(PAYLOAD) + ";</p>"
+
+
+# ── entry signals (ADR-067) ───────────────────────────────────────────────────
+
+TEST_CONFIG = {
+    "window": 2,
+    "min_move_pct": 0.4,
+    "line_min_angle_deg": 20.0,
+    "line_max_angle_deg": 80.0,
+    "line_angle_scale_pct_per_bar": 0.05,
+    "exclude_weekend": True,
+}
+
+# High extrema at 2 (100.0) and 7 (99.5); the high line is broken at 12:
+# the line is 99.0 there, the green candle 98.5 -> 99.2 closes above it.
+BREAK_PATTERN = [
+    99.0, 99.0, 100.0, 99.0, 99.0, 99.0, 99.0, 99.5, 99.0, 99.0, 99.0, 99.0, 99.2,
+]
+
+
+def weekday_candles(
+    prices: Sequence[float], *, step: timedelta = timedelta(hours=4)
+) -> list[Candle]:
+    """Flat-body candles; the clock skips Saturday and Sunday."""
+    candles: list[Candle] = []
+    moment = START
+    for price in prices:
+        while moment.weekday() >= 5:
+            moment += step
+        candles.append(
+            Candle(
+                open_time=moment,
+                open=price,
+                high=price * 1.0005,
+                low=price * 0.9995,
+                close=price,
+                volume=1000,
+            )
+        )
+        moment += step
+    return candles
+
+
+def break_series(
+    offset: int = 0, tail: int = 45, *, step: timedelta = timedelta(hours=4)
+) -> list[Candle]:
+    """`offset` flat bars, the break pattern, the break candle, `tail` flat bars."""
+    prices = [99.0] * offset + BREAK_PATTERN + [99.0] * tail
+    candles = weekday_candles(prices, step=step)
+    bar = candles[offset + 12]
+    candles[offset + 12] = colored_candle(bar.open_time, 98.5, 99.2)
+    return candles
+
+
+def test_the_signal_is_the_break_of_the_dashed_line() -> None:
+    candles = break_series()
+
+    scan = scan_signals(candles, get_config("4h", TEST_CONFIG))
+
+    assert len(scan.signals) == 1
+    signal = scan.signals[0]
+    assert (signal.break_index, signal.kind, signal.direction) == (12, "high", "BULLISH")
+    assert signal.line_price == pytest.approx(99.0)
+    assert signal.close == pytest.approx(99.2)
+    assert signal.angle_deg == pytest.approx(63.55, abs=0.1)
+    assert scan.broken_before_known == 0
+
+
+def test_a_break_before_the_line_is_known_is_not_a_signal() -> None:
+    """The break at bar 8 comes before the second extremum is confirmed at 9."""
+    prices = [
+        99.0, 99.0, 100.0, 99.0, 99.0, 99.0, 99.0, 99.5, 99.45, 98.9, 99.0, 99.0,
+    ] + [99.0] * 10
+    candles = weekday_candles(prices)
+    bar = candles[8]
+    candles[8] = colored_candle(bar.open_time, 99.2, 99.45)
+
+    scan = scan_signals(candles, get_config("4h", TEST_CONFIG))
+
+    assert scan.signals == ()
+    assert scan.broken_before_known == 1
+
+
+def test_the_signal_points_at_the_break_bar_and_carries_the_line() -> None:
+    strategy = TrendsLevelsStrategy("4h", TEST_CONFIG)
+    candles = break_series()
+
+    signals = strategy.detect_signals(candles)
+
+    assert len(signals) == 1
+    signal = signals[0]
+    assert signal.candle_index == 12
+    assert signal.signal_type == "BULLISH"
+    assert signal.timestamp == candles[12].open_time
+    assert signal.price == pytest.approx(99.2)
+    assert signal.metadata["line_kind"] == "high"
+    assert signal.metadata["line_price"] == pytest.approx(99.0)
+    assert signal.metadata["stop_offset"] == pytest.approx(0.2)
+    assert signal.metadata["lines"][0]["kind"] == "high"
+
+
+def test_the_entry_is_the_next_weekday_open_after_the_break() -> None:
+    """A Friday break enters on the Monday open: weekend bars are skipped."""
+    candles = break_series(offset=2, tail=45, step=timedelta(days=1))
+    assert candles[14].open_time.weekday() == 4  # Friday, the break bar
+    saturday_time = candles[14].open_time + timedelta(days=1)
+    assert saturday_time.weekday() == 5
+    candles.insert(
+        15,
+        Candle(
+            open_time=saturday_time,
+            open=200.0,
+            high=200.5,
+            low=199.5,
+            close=200.0,
+            volume=1000,
+        ),
+    )
+    strategy = TrendsLevelsStrategy("4h", TEST_CONFIG)
+    assert strategy.entry_bar(candles[15]) is False
+    assert strategy.entry_bar(candles[14]) is True
+
+    signals = strategy.detect_signals(candles)
+    trades = strategy.execute_trades(candles)
+
+    assert [item.candle_index for item in signals] == [14]
+    assert len(trades) == 1
+    trade = trades[0]
+    assert trade.entry_index == 16
+    assert trade.entry_time == candles[16].open_time
+    assert trade.entry_time.weekday() == 0
+    assert trade.raw_entry_price == pytest.approx(99.0)
+
+
+def test_the_delayed_entry_is_clean_for_the_audit() -> None:
+    candles = break_series(offset=2, tail=45, step=timedelta(days=1))
+    saturday_time = candles[14].open_time + timedelta(days=1)
+    candles.insert(
+        15,
+        Candle(
+            open_time=saturday_time,
+            open=200.0,
+            high=200.5,
+            low=199.5,
+            close=200.0,
+            volume=1000,
+        ),
+    )
+    strategy = TrendsLevelsStrategy("4h", TEST_CONFIG)
+    signals = strategy.detect_signals(candles)
+    trades = strategy.execute_trades(candles)
+
+    assert audit_causality(strategy, candles).clean
+    assert live_parity_violations(strategy, candles) == []
+    duration = timedelta(hours=4)  # the strategy timeframe, not the test bar step
+    assert execution_violations(
+        trades, signals, candles, bar_duration=duration, entry_bars=strategy.entry_bar
+    ) == []
+    # Without the hook the delayed entry is a violation: the audit checks it.
+    assert [
+        item.kind
+        for item in execution_violations(trades, signals, candles, bar_duration=duration)
+    ] == ["entry_without_prior_signal"]
+
+
+def test_the_signals_of_a_prefix_match_the_signals_of_the_whole_series() -> None:
+    strategy = TrendsLevelsStrategy("4h", TEST_CONFIG)
+    candles = break_series()
+    full = strategy.detect_signals(candles)
+    assert full
+
+    for length in (15, 20, 30, len(candles)):
+        part = strategy.detect_signals(candles[:length])
+        expected = [item for item in full if item.candle_index < length]
+        assert [(item.candle_index, item.signal_type) for item in part] == [
+            (item.candle_index, item.signal_type) for item in expected
+        ], f"prefix[:{length}]"
+
+
+# ── indicators (ADR-067) ──────────────────────────────────────────────────────
+
+
+def test_ema_seeds_with_the_sma_and_is_causal() -> None:
+    values = [1.0, 2.0, 3.0, 4.0, 5.0]
+
+    ema = ema_series(values, 3)
+
+    assert ema[:2] == [None, None]
+    assert ema[2] == pytest.approx(2.0)
+    assert ema[3] == pytest.approx(3.0)
+    assert ema[4] == pytest.approx(4.0)
+    assert ema_series(values[:4], 3)[3] == pytest.approx(ema[3])
+
+
+def test_rsi_is_100_on_a_pure_rise_and_0_on_a_pure_fall() -> None:
+    rising = [float(index) for index in range(1, 30)]
+    falling = list(reversed(rising))
+
+    assert rsi_series(rising, 14)[13] is None
+    assert rsi_series(rising, 14)[14] == pytest.approx(100.0)
+    assert rsi_series(falling, 14)[14] == pytest.approx(0.0)
+
+
+def test_macd_line_and_signal_are_defined_only_after_their_warmup() -> None:
+    values = [100.0 + index for index in range(60)]
+
+    macd, signal_line, hist = macd_series(values)
+
+    assert macd[24] is None and macd[25] is not None
+    assert signal_line[32] is None and signal_line[33] is not None
+    assert macd[33] is not None and signal_line[33] is not None
+    assert hist[33] == pytest.approx(macd[33] - signal_line[33])
+    assert macd[-1] is not None and macd[-1] > 0
+
+
+def test_volume_ratio_uses_only_the_previous_bars() -> None:
+    volumes = [100.0] * 20 + [200.0]
+
+    assert volume_ratio(volumes, 19, 20) is None
+    assert volume_ratio(volumes, 20, 20) == pytest.approx(2.0)
+
+
+# ── direction study (ADR-067) ─────────────────────────────────────────────────
+
+
+def test_the_study_measures_the_window_after_the_entry() -> None:
+    candles = break_series()
+
+    study = analyze_series(
+        candles, ticker="TEST", timeframe="4h", config=get_config("4h", TEST_CONFIG)
+    )
+
+    assert len(study.signals) == 1
+    row = study.signals[0]
+    assert row.studied
+    assert row.entry_time == candles[13].open_time
+    assert row.entry_price == pytest.approx(99.0)
+    assert row.bars == 30
+    assert (row.up_bars, row.down_bars, row.flat_bars) == (0, 0, 30)
+    assert row.mfe_pct == pytest.approx(row.mae_pct)
+    assert row.right_mfe is False
+    assert row.right_close is False
+    assert row.right is False
+
+
+def test_a_rising_window_gives_a_right_signal() -> None:
+    candles = weekday_candles(BREAK_PATTERN)
+    bar = candles[12]
+    candles[12] = colored_candle(bar.open_time, 98.5, 99.2)
+    moment = candles[-1].open_time + timedelta(hours=4)
+    price = 99.0
+    for _ in range(45):
+        while moment.weekday() >= 5:
+            moment += timedelta(hours=4)
+        candles.append(colored_candle(moment, price, price + 0.2))
+        price += 0.05
+        moment += timedelta(hours=4)
+
+    study = analyze_series(
+        candles, ticker="TEST", timeframe="4h", config=get_config("4h", TEST_CONFIG)
+    )
+
+    row = study.signals[0]
+    assert row.studied
+    assert row.up_bars == 30
+    assert row.right_mfe is True
+    assert row.right_bars is True
+    assert row.right_close is True
+    assert row.right is True
+    assert row.mfe_pct is not None and row.mae_pct is not None
+    assert row.mfe_pct > row.mae_pct
+    assert row.close_return_pct is not None and row.close_return_pct > 0
+
+
+def test_the_factors_are_read_on_the_break_bar() -> None:
+    candles = break_series(offset=200)
+
+    study = analyze_series(
+        candles, ticker="TEST", timeframe="4h", config=get_config("4h", TEST_CONFIG)
+    )
+
+    row = study.signals[0]
+    assert row.studied
+    assert row.volume_ratio == pytest.approx(1.0)
+    assert row.above_ema100 is True
+    assert row.above_ema200 is True
+    assert row.rsi is not None
+    assert row.macd_bullish is not None
+
+
+# ── report (ADR-067) ──────────────────────────────────────────────────────────
+
+
+def test_the_report_template_is_standalone() -> None:
+    template = REPORT_TEMPLATE_PATH.read_text(encoding="utf-8")
+
+    assert REPORT_PLACEHOLDER in template
+    assert "const DATA = " + REPORT_PLACEHOLDER + ";" in template
+    assert "http://" not in template and "https://" not in template
+    assert "renderKpi" in template
+    assert "renderFactors" in template
+    assert "python -m src.strategies.trends_levels.report" in template
+
+
+def test_the_report_payload_holds_totals_groups_and_factors() -> None:
+    candles = break_series()
+    study = analyze_series(
+        candles, ticker="TEST", timeframe="4h", config=get_config("4h", TEST_CONFIG)
+    )
+
+    payload = build_report_payload([study], generated_at="2026-01-01T00:00:00+00:00")
+
+    totals = payload["totals"]
+    assert totals["all_signals"] == 1
+    assert totals["studied"] == 1
+    assert totals["right"] == 0
+    assert totals["right_share"] == pytest.approx(0.0)
+    assert payload["by_direction"][0]["label"].startswith("BULLISH")
+    assert payload["by_direction"][0]["signals"] == 1
+    assert {item["key"] for item in payload["factors"]} == {
+        "volume",
+        "ema100",
+        "ema200",
+        "macd",
+        "rsi",
+    }
+    assert payload["signals"][0]["direction"] == "BULLISH"
+    assert payload["horizons"][0]["bars"] == 5
+    assert payload["series"][0]["signals"] == 1
+
+
+def test_report_main_writes_the_page(tmp_path: Path) -> None:
+    template = tmp_path / "report.html"
+    template.write_text("<p>const DATA = " + REPORT_PLACEHOLDER + ";</p>", encoding="utf-8")
+    payload = tmp_path / "data.json"
+    payload.write_text(json.dumps(PAYLOAD), encoding="utf-8")
+    out = tmp_path / "out" / "report.html"
+
+    code = report_main(
         ["--no-data", "--template", str(template), "--data", str(payload), "--out", str(out)]
     )
 

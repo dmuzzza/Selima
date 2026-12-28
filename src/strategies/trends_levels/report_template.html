@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trends Levels — анализ сигналов</title>
+<style>
+  :root {
+    --bg: #f4f6fa;
+    --panel: #ffffff;
+    --ink: #1b2430;
+    --muted: #667085;
+    --line: #e3e8f0;
+    --soft: #f8fafc;
+    --green: #15803d;
+    --green-bg: #e8f6ed;
+    --red: #b91c1c;
+    --red-bg: #fdecec;
+    --blue: #1d4ed8;
+    --blue-bg: #eaf0ff;
+    --amber: #b45309;
+    --amber-bg: #fef3e2;
+    --radius: 14px;
+    --shadow: 0 1px 2px rgba(16, 24, 40, .06), 0 4px 14px rgba(16, 24, 40, .05);
+    font-size: 15px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+  .hero {
+    background: linear-gradient(135deg, #14213d 0%, #1f3a68 60%, #2a5298 100%);
+    color: #fff;
+    padding: 28px 24px 26px;
+  }
+  .hero .wrap, main, footer .wrap { max-width: 1240px; margin: 0 auto; }
+  .hero h1 { margin: 0 0 6px; font-size: 1.65rem; letter-spacing: -.01em; }
+  .hero p { margin: 0; color: #c8d6f0; font-size: .95rem; max-width: 900px; }
+  .hero .meta { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.18);
+    color: #e7efff; padding: 4px 10px; border-radius: 999px; font-size: .82rem;
+  }
+  main { padding: 22px 24px 8px; }
+  section.panel {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: 20px 22px;
+    margin-bottom: 20px;
+  }
+  section.panel > h2 {
+    margin: 0 0 4px; font-size: 1.12rem; letter-spacing: -.01em;
+  }
+  section.panel > .lead { margin: 0 0 14px; color: var(--muted); font-size: .9rem; }
+  .kpi-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px;
+  }
+  .kpi {
+    border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; background: var(--soft);
+  }
+  .kpi .label { font-size: .78rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  .kpi .value { font-size: 1.55rem; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .kpi .hint { font-size: .8rem; color: var(--muted); margin-top: 2px; }
+  .kpi.good .value { color: var(--green); }
+  .kpi.bad .value { color: var(--red); }
+  .kpi.info .value { color: var(--blue); }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; font-size: .88rem; }
+  th { font-size: .76rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; background: var(--soft); position: sticky; top: 0; z-index: 1; }
+  tbody tr:hover { background: #f7f9fd; }
+  td.num, th.num { text-align: right; }
+  .table-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
+  .table-scroll.tall { max-height: 620px; overflow-y: auto; }
+  .bar { display: inline-block; width: 72px; height: 7px; border-radius: 4px; background: #e9edf5; vertical-align: middle; margin-right: 8px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; border-radius: 4px; background: var(--blue); }
+  .bar.good > i { background: var(--green); }
+  .bar.bad > i { background: var(--red); }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: .76rem; font-weight: 600; }
+  .badge.yes { background: var(--green-bg); color: var(--green); }
+  .badge.no { background: var(--red-bg); color: var(--red); }
+  .badge.muted { background: #eef1f6; color: var(--muted); }
+  .badge.long { background: var(--green-bg); color: var(--green); }
+  .badge.short { background: var(--red-bg); color: var(--red); }
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 18px; }
+  .factor {
+    border: 1px solid var(--line); border-radius: 12px; padding: 16px 16px 12px; background: var(--soft);
+  }
+  .factor h3 { margin: 0 0 2px; font-size: 1rem; }
+  .factor .question { color: var(--muted); font-size: .84rem; margin: 0 0 10px; }
+  .factor .verdict { margin: 10px 0 0; font-size: .86rem; padding: 8px 10px; border-radius: 8px; background: #fff; border: 1px dashed var(--line); color: var(--ink); }
+  .factor tr.best td { background: var(--green-bg); }
+  .factor tr.worst td { background: var(--red-bg); }
+  .factor table { background: #fff; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  details.howto { background: var(--soft); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; }
+  details.howto summary { cursor: pointer; font-weight: 600; }
+  details.howto dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 12px 0 0; font-size: .88rem; }
+  details.howto dt { font-weight: 600; color: var(--ink); }
+  details.howto dd { margin: 0; color: var(--muted); }
+  .filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+  .filters label { font-size: .82rem; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .filters select { font: inherit; font-size: .86rem; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--line); background: #fff; color: var(--ink); }
+  .filters .count { margin-left: auto; font-size: .84rem; color: var(--muted); }
+  .note { font-size: .84rem; color: var(--muted); margin: 12px 0 0; }
+  .warn { background: var(--amber-bg); color: var(--amber); border: 1px solid #f5d9a8; border-radius: 10px; padding: 10px 12px; font-size: .86rem; margin: 0 0 14px; }
+  footer { padding: 6px 24px 30px; color: var(--muted); font-size: .82rem; }
+  @media (max-width: 720px) {
+    .hero { padding: 20px 16px; }
+    main { padding: 16px 12px 6px; }
+    section.panel { padding: 16px 14px; }
+  }
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="wrap">
+    <h1>Trends Levels — анализ сигналов</h1>
+    <p>Сигнал — свеча, пробивающая штриховую линию тренда (продолжение линии после второй точки). Вход — по открытию следующей <b>будничной</b> свечи. Окно наблюдения — 30 будничных свечей. Отчёт показывает, куда цена уходит после входа, и помогает ли направлению контекст: объём, EMA100/EMA200, MACD, RSI.</p>
+    <div class="meta" id="meta-chips"></div>
+  </div>
+</header>
+
+<main>
+  <section class="panel">
+    <h2>Ключевые цифры</h2>
+    <p class="lead">Всё, что ниже, посчитано только по сигналам с полным 30-свечным окном после входа.</p>
+    <div class="kpi-grid" id="kpi"></div>
+  </section>
+
+  <section class="panel">
+    <details class="howto" open>
+      <summary>Как читать отчёт</summary>
+      <dl>
+        <dt>Сигнал</dt>
+        <dd>Бар, на котором свеча противоположного цвета закрылась за штриховой линией: линия high (красная) пробита вверх зелёной свечой → BULLISH (лонг); линия low (зелёная) пробита вниз красной свечой → BEARISH (шорт).</dd>
+        <dt>Вход</dt>
+        <dd>Цена открытия следующей будничной свечи после сигнального бара. Выходные свечи в модели не участвуют (шум без объёма): пробой в пятницу даёт вход в понедельник по открытию.</dd>
+        <dt>Окно 30 свечей</dt>
+        <dd>30 будничных свечей, начиная со свечи входа. Все проценты — от цены входа.</dd>
+        <dt>MFE / MAE</dt>
+        <dd>MFE — максимальный уход цены <b>в сторону сигнала</b> за окно (потенциал для тейк-профита), MAE — максимальный уход <b>против сигнала</b> (потенциальная просадка / стоп).</dd>
+        <dt>«Правильное направление»</dt>
+        <dd>Основной критерий: ход в сторону сигнала оказался сильнее хода против (MFE &gt; MAE) <b>и</b> большинство свечей окна шли в сторону сигнала (рост для лонга, падение для шорта).</dd>
+        <dt>right_mfe / right_bars / right_close</dt>
+        <dd>Три отдельных критерия: MFE &gt; MAE; большинство свечей в сторону сигнала; закрытие окна в сторону сигнала.</dd>
+        <dt>Факторы</dt>
+        <dd>Значения на баре сигнала (известны в момент сигнала): объём относительно среднего за 20 предыдущих баров, сторона EMA100/EMA200, MACD против сигнальной линии, зона RSI(14). Сравнивается доля «правильных» сигналов в каждой группе.</dd>
+      </dl>
+    </details>
+  </section>
+
+  <section class="panel">
+    <h2>Направление сигнала</h2>
+    <p class="lead">BULLISH — пробой линии high вверх (лонг), BEARISH — пробой линии low вниз (шорт).</p>
+    <div class="table-scroll" id="direction"></div>
+  </section>
+
+  <section class="panel">
+    <h2>Горизонты после входа</h2>
+    <p class="lead">Доходность к закрытию указанного числа будничных свечей, со знаком направления сигнала (плюс — в сторону сигнала).</p>
+    <div class="table-scroll" id="horizons"></div>
+  </section>
+
+  <section class="panel">
+    <h2>Факторы на баре сигнала</h2>
+    <p class="lead">Каждая карточка — один разрез одних и тех же сигналов. Зелёная строка — лучшая доля правильного направления, красная — худшая.</p>
+    <div class="grid-2" id="factors"></div>
+  </section>
+
+  <section class="panel">
+    <h2>Разбивка по таймфрейму, тикеру, типу линии и углу</h2>
+    <p class="lead">Одна и та же метрика по разным срезам: видно, где сигнал устойчив, а где держится на одном тикере или таймфрейме.</p>
+    <div class="grid-2" id="groups"></div>
+  </section>
+
+  <section class="panel">
+    <h2>Все сигналы</h2>
+    <p class="lead">Таблица для проверки руками. Фильтры сужают список; проценты — от цены входа.</p>
+    <div class="filters" id="filters">
+      <label>Тикер <select id="f-ticker"><option value="">все</option></select></label>
+      <label>Таймфрейм <select id="f-tf"><option value="">все</option></select></label>
+      <label>Направление <select id="f-dir"><option value="">все</option><option value="BULLISH">BULLISH</option><option value="BEARISH">BEARISH</option></select></label>
+      <label>Статус <select id="f-status"><option value="">все</option><option value="studied">изучен</option><option value="short_window">мало свечей</option><option value="no_entry_bar">нет входа</option></select></label>
+      <span class="count" id="f-count"></span>
+    </div>
+    <div class="table-scroll tall" id="signals"></div>
+  </section>
+
+  <section class="panel">
+    <h2>Покрытие и пропуски</h2>
+    <p class="lead">Сколько сигналов дал каждый срез и почему часть не попала в статистику.</p>
+    <div class="table-scroll" id="series"></div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    Отчёт — исследование направления после входа, не торговый результат: издержки, стопы и тейк-профиты здесь не моделируются. Выходные свечи исключены из ряда и из окна наблюдения. Источник свечей — PostgreSQL (T-Invest API), параметры модели — <code>config/trends_levels.json</code>. Пересборка: <code>python -m src.strategies.trends_levels.report</code>.
+  </div>
+</footer>
+
+<script>
+const DATA = /*__DATA__*/ null;
+
+const fmt = (value, digits = 1, suffix = "") =>
+  value === null || value === undefined || Number.isNaN(value) ? "—" : Number(value).toFixed(digits) + suffix;
+
+const el = (tag, cls, text) => {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  return node;
+};
+
+const shareCell = (pct) => {
+  const td = el("td", "num");
+  if (pct === null || pct === undefined) { td.textContent = "—"; return td; }
+  const bar = el("span", "bar " + (pct >= 55 ? "good" : pct <= 45 ? "bad" : ""));
+  const fill = el("i");
+  fill.style.width = Math.max(0, Math.min(100, pct)) + "%";
+  bar.appendChild(fill);
+  td.appendChild(bar);
+  td.appendChild(document.createTextNode(Number(pct).toFixed(1) + "%"));
+  return td;
+};
+
+const badge = (ok, yes = "да", no = "нет") => {
+  if (ok === null || ok === undefined) return el("span", "badge muted", "—");
+  return el("span", "badge " + (ok ? "yes" : "no"), ok ? yes : no);
+};
+
+const table = (columns, rows, rowClass) => {
+  const wrap = el("table");
+  const thead = el("thead");
+  const tr = el("tr");
+  for (const col of columns) {
+    const th = el("th", col.num ? "num" : "", col.title);
+    if (col.title) th.title = col.title;
+    tr.appendChild(th);
+  }
+  thead.appendChild(tr);
+  wrap.appendChild(thead);
+  const tbody = el("tbody");
+  for (const row of rows) {
+    const line = el("tr", rowClass ? rowClass(row) : "");
+    for (const col of columns) {
+      const cell = col.render ? col.render(row) : el("td", col.num ? "num" : "", fmt(row[col.key], col.digits ?? 1, col.suffix ?? ""));
+      if (cell.tagName !== "TD" && cell.tagName !== "TH") {
+        const td = el("td", col.num ? "num" : "");
+        td.appendChild(cell);
+        line.appendChild(td);
+      } else {
+        line.appendChild(cell);
+      }
+    }
+    tbody.appendChild(line);
+  }
+  wrap.appendChild(tbody);
+  return wrap;
+};
+
+const summaryColumns = (labelTitle) => [
+  { title: labelTitle, render: (row) => el("td", "", row.label) },
+  { title: "Сигналов", num: true, key: "signals", digits: 0 },
+  { title: "Правильное направление", num: true, render: (row) => shareCell(row.right_share) },
+  { title: "MFE > MAE", num: true, render: (row) => shareCell(row.right_mfe_share) },
+  { title: "Свечи в сторону", num: true, render: (row) => shareCell(row.right_bars_share) },
+  { title: "Закрытие в сторону", num: true, render: (row) => shareCell(row.right_close_share) },
+  { title: "Средний MFE, %", num: true, key: "avg_mfe", digits: 2 },
+  { title: "Средний MAE, %", num: true, key: "avg_mae", digits: 2 },
+  { title: "Среднее закрытие, %", num: true, key: "avg_close", digits: 2 },
+  { title: "Свечей роста / падения", num: true, render: (row) => el("td", "num", fmt(row.avg_up_bars, 1) + " / " + fmt(row.avg_down_bars, 1)) },
+];
+
+const renderMeta = () => {
+  const meta = DATA.meta || {};
+  const chips = document.getElementById("meta-chips");
+  const add = (text) => chips.appendChild(el("span", "chip", text));
+  add("сформирован: " + (meta.generated_at || "—"));
+  add("окно: " + (meta.window_bars ?? "—") + " будничных свечей");
+  add("горизонты: " + (meta.horizons || []).join(" / "));
+  add("тикеры: " + (meta.tickers || []).join(", "));
+  add("таймфреймы: " + (meta.timeframes || []).join(", "));
+  add("баров в срезе: " + (meta.bars ?? "—"));
+};
+
+const renderKpi = () => {
+  const totals = DATA.totals || {};
+  const root = document.getElementById("kpi");
+  const cards = [
+    { label: "Всего сигналов", value: fmt(totals.all_signals, 0), hint: "все пробои штриховых линий", cls: "info" },
+    { label: "Изучено", value: fmt(totals.studied, 0), hint: "полное окно 30 свечей", cls: "info" },
+    { label: "Правильное направление", value: fmt(totals.right_share, 1, "%"), hint: totals.right + " из " + totals.studied + " (MFE > MAE и свечи в сторону)", cls: (totals.right_share ?? 0) >= 50 ? "good" : "bad" },
+    { label: "MFE > MAE", value: fmt(totals.right_mfe_share, 1, "%"), hint: "ход в сторону сигнала сильнее хода против", cls: (totals.right_mfe_share ?? 0) >= 50 ? "good" : "bad" },
+    { label: "Свечи в сторону", value: fmt(totals.right_bars_share, 1, "%"), hint: "большинство свечей окна — по сигналу", cls: (totals.right_bars_share ?? 0) >= 50 ? "good" : "bad" },
+    { label: "Закрытие в сторону", value: fmt(totals.right_close_share, 1, "%"), hint: "закрытие 30-й свечи — по сигналу", cls: (totals.right_close_share ?? 0) >= 50 ? "good" : "bad" },
+    { label: "Средний MFE", value: fmt(totals.avg_mfe, 2, "%"), hint: "потенциал движения по сигналу", cls: "good" },
+    { label: "Средний MAE", value: fmt(totals.avg_mae, 2, "%"), hint: "ход против сигнала", cls: "bad" },
+    { label: "Среднее закрытие 30", value: fmt(totals.avg_close, 2, "%"), hint: "доходность к концу окна, по сигналу", cls: (totals.avg_close ?? 0) >= 0 ? "good" : "bad" },
+    { label: "Лонг / шорт", value: totals.bullish + " / " + totals.bearish, hint: "изученных сигналов", cls: "info" },
+    { label: "Пропущено", value: (totals.no_entry_bar ?? 0) + " / " + (totals.short_window ?? 0), hint: "нет бара входа / мало свечей после входа", cls: "info" },
+    { label: "Средние свечи окна", value: fmt(totals.avg_up_bars, 1) + " ↑ / " + fmt(totals.avg_down_bars, 1) + " ↓", hint: "рост / падение по телу свечи", cls: "info" },
+  ];
+  for (const card of cards) {
+    const box = el("div", "kpi " + card.cls);
+    box.appendChild(el("div", "label", card.label));
+    box.appendChild(el("div", "value", card.value));
+    box.appendChild(el("div", "hint", card.hint));
+    root.appendChild(box);
+  }
+};
+
+const renderDirection = () => {
+  const root = document.getElementById("direction");
+  const rows = DATA.by_direction || [];
+  root.appendChild(table(summaryColumns("Направление"), rows));
+};
+
+const renderHorizons = () => {
+  const root = document.getElementById("horizons");
+  const rows = DATA.horizons || [];
+  const columns = [
+    { title: "Свечей после входа", num: true, key: "bars", digits: 0 },
+    { title: "Сигналов", num: true, key: "signals", digits: 0 },
+    { title: "Доля в сторону сигнала", num: true, render: (row) => shareCell(row.positive_share) },
+    { title: "Средняя доходность, %", num: true, key: "avg_return", digits: 2 },
+  ];
+  root.appendChild(table(columns, rows));
+};
+
+const renderFactors = () => {
+  const root = document.getElementById("factors");
+  for (const factor of DATA.factors || []) {
+    const card = el("div", "factor");
+    card.appendChild(el("h3", "", factor.title));
+    card.appendChild(el("p", "question", factor.question));
+    const rows = (factor.rows || []).filter((row) => row.signals > 0);
+    const scored = rows.filter((row) => row.right_share !== null);
+    let best = null, worst = null;
+    for (const row of scored) {
+      if (best === null || row.right_share > best.right_share) best = row;
+      if (worst === null || row.right_share < worst.right_share) worst = row;
+    }
+    const columns = [
+      { title: "Группа", render: (row) => el("td", "", row.label) },
+      { title: "Сигналов", num: true, key: "signals", digits: 0 },
+      { title: "Правильное направление", num: true, render: (row) => shareCell(row.right_share) },
+      { title: "Средний MFE, %", num: true, key: "avg_mfe", digits: 2 },
+      { title: "Средний MAE, %", num: true, key: "avg_mae", digits: 2 },
+    ];
+    const rowClass = (row) => row === best && best !== worst ? "best" : row === worst && best !== worst ? "worst" : "";
+    card.appendChild(table(columns, rows, rowClass));
+    const verdict = el("p", "verdict");
+    if (best && worst && best !== worst && best.right_share !== null && worst.right_share !== null) {
+      const diff = (best.right_share - worst.right_share).toFixed(1);
+      verdict.textContent = "Лучше: «" + best.label + "» — " + fmt(best.right_share, 1, "%") +
+        ", хуже: «" + worst.label + "» — " + fmt(worst.right_share, 1, "%") + " (разница " + diff + " п.п.)";
+    } else if (rows.length === 1) {
+      verdict.textContent = "Все сигналы попали в одну группу — сравнить не с чем.";
+    } else {
+      verdict.textContent = "Недостаточно данных для вывода.";
+    }
+    card.appendChild(verdict);
+    root.appendChild(card);
+  }
+};
+
+const renderGroups = () => {
+  const root = document.getElementById("groups");
+  const blocks = [
+    ["По таймфрейму", DATA.by_timeframe, "Таймфрейм"],
+    ["По тикеру", DATA.by_ticker, "Тикер"],
+    ["По типу линии", DATA.by_kind, "Тип линии"],
+    ["По углу наклона", DATA.by_angle, "Угол"],
+    ["По тикеру × таймфрейму × направлению", DATA.groups, "Срез"],
+  ];
+  for (const [title, rows, label] of blocks) {
+    const card = el("div", "factor");
+    card.appendChild(el("h3", "", title));
+    const box = el("div", "table-scroll");
+    box.appendChild(table(summaryColumns(label), rows || []));
+    card.appendChild(box);
+    root.appendChild(card);
+  }
+};
+
+const renderSignals = () => {
+  const rows = DATA.signals || [];
+  const tickers = [...new Set(rows.map((r) => r.ticker))].sort();
+  const timeframes = [...new Set(rows.map((r) => r.timeframe))].sort();
+  const fill = (id, values) => {
+    const select = document.getElementById(id);
+    for (const value of values) {
+      const option = el("option", "", value);
+      option.value = value;
+      select.appendChild(option);
+    }
+  };
+  fill("f-ticker", tickers);
+  fill("f-tf", timeframes);
+
+  const columns = [
+    { title: "Пробой", render: (row) => el("td", "", row.break_time.replace("T", " ")) },
+    { title: "Тикер", render: (row) => el("td", "", row.ticker) },
+    { title: "ТФ", render: (row) => el("td", "", row.timeframe) },
+    { title: "Направление", render: (row) => { const b = el("span", "badge " + (row.direction === "BULLISH" ? "long" : "short"), row.direction); const td = el("td"); td.appendChild(b); return td; } },
+    { title: "Линия", render: (row) => el("td", "", row.kind + " · " + fmt(row.angle_deg, 1, "°")) },
+    { title: "Вход", num: true, key: "entry_price", digits: 2 },
+    { title: "Статус", render: (row) => { const map = { studied: "изучен", short_window: "мало свечей", no_entry_bar: "нет входа" }; const b = el("span", "badge " + (row.status === "studied" ? "yes" : "muted"), map[row.status] || row.status); const td = el("td"); td.appendChild(b); return td; } },
+    { title: "Правильное", render: (row) => { const td = el("td"); td.appendChild(badge(row.right)); return td; } },
+    { title: "MFE, %", num: true, key: "mfe_pct", digits: 2 },
+    { title: "MAE, %", num: true, key: "mae_pct", digits: 2 },
+    { title: "Закрытие, %", num: true, key: "close_return_pct", digits: 2 },
+    { title: "Свечи ↑/↓", render: (row) => el("td", "num", row.up_bars + " / " + row.down_bars) },
+    { title: "Объём ×", num: true, key: "volume_ratio", digits: 2 },
+    { title: "EMA100", render: (row) => { const td = el("td"); td.appendChild(badge(row.above_ema100, "выше", "ниже")); return td; } },
+    { title: "EMA200", render: (row) => { const td = el("td"); td.appendChild(badge(row.above_ema200, "выше", "ниже")); return td; } },
+    { title: "MACD", render: (row) => { const td = el("td"); td.appendChild(badge(row.macd_bullish, "выше", "ниже")); return td; } },
+    { title: "RSI", num: true, key: "rsi", digits: 1 },
+  ];
+
+  const root = document.getElementById("signals");
+  const count = document.getElementById("f-count");
+  const draw = () => {
+    const ticker = document.getElementById("f-ticker").value;
+    const tf = document.getElementById("f-tf").value;
+    const dir = document.getElementById("f-dir").value;
+    const status = document.getElementById("f-status").value;
+    const filtered = rows.filter((row) =>
+      (!ticker || row.ticker === ticker) &&
+      (!tf || row.timeframe === tf) &&
+      (!dir || row.direction === dir) &&
+      (!status || row.status === status)
+    );
+    count.textContent = "показано " + filtered.length + " из " + rows.length;
+    root.innerHTML = "";
+    root.appendChild(table(columns, filtered));
+  };
+  for (const id of ["f-ticker", "f-tf", "f-dir", "f-status"]) {
+    document.getElementById(id).addEventListener("change", draw);
+  }
+  draw();
+};
+
+const renderSeries = () => {
+  const root = document.getElementById("series");
+  const rows = DATA.series || [];
+  const columns = [
+    { title: "Тикер", render: (row) => el("td", "", row.ticker) },
+    { title: "ТФ", render: (row) => el("td", "", row.timeframe) },
+    { title: "Баров", num: true, key: "bars", digits: 0 },
+    { title: "Выходных убрано", num: true, key: "weekend_dropped", digits: 0 },
+    { title: "Продолжений", num: true, key: "extensions", digits: 0 },
+    { title: "Пробито", num: true, key: "broken", digits: 0 },
+    { title: "Пробито до подтверждения", num: true, key: "broken_before_known", digits: 0 },
+    { title: "Сигналов", num: true, key: "signals", digits: 0 },
+    { title: "Изучено", num: true, key: "studied", digits: 0 },
+    { title: "Мало свечей", num: true, key: "short_window", digits: 0 },
+    { title: "Нет входа", num: true, key: "no_entry_bar", digits: 0 },
+  ];
+  root.appendChild(table(columns, rows));
+};
+
+renderMeta();
+renderKpi();
+renderDirection();
+renderHorizons();
+renderFactors();
+renderGroups();
+renderSignals();
+renderSeries();
+</script>
+</body>
+</html>
