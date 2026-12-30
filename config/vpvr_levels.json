@@ -1,0 +1,82 @@
+{
+  "version": "4",
+  "description": "VPVR Levels strategy workspace (ADR-069): volume-by-price profile window per timeframe for the strategy and its page, plus the causal body extrema of the page (ADR-064) and the causal POC / value area (ADR-069), including the senior-timeframe POC drawn in red. Entry and exit rules are not defined yet; numbers live here until the model is set.",
+  "strategy": "vpvr_levels",
+  "poc": {
+    "window": 70,
+    "value_area_pct": 0.7,
+    "smooth_bins": 0,
+    "timeframes": {
+      "1h": {
+        "step_pct": 0.1
+      },
+      "4h": {
+        "step_pct": 0.25
+      },
+      "1d": {
+        "step_pct": 0.5
+      }
+    },
+    "senior": {
+      "enabled": true,
+      "window": 70,
+      "color": "#ff3b30",
+      "timeframes": {
+        "1h": "4h",
+        "4h": "1d",
+        "1d": "1w"
+      },
+      "note": "POC of the senior timeframe, drawn as a red step line. The value is applied only from the close of the senior bar that produced it: a junior bar sees the senior POC of the previous senior bar until the current one closes."
+    },
+    "note": "Causal POC: for every bar the profile of the last `window` trading bars, the level is known on the close of the bar. Price is binned on an absolute grid: the step in rubles is `step_pct` percent of the first close of the series, rounded to 1/2/5 x 10^n; the bin is floor(price / step). Value area is grown from the POC bin by the heavier neighbour bin until `value_area_pct` of the window volume is covered. smooth_bins: odd moving average over bins, 0 = off."
+  },
+  "extrema": {
+    "window": 15,
+    "timeframes": {
+      "1h": {
+        "min_move_pct": 0.8
+      },
+      "4h": {
+        "min_move_pct": 1.5
+      },
+      "1d": {
+        "min_move_pct": 2.5
+      }
+    },
+    "minor": {
+      "window": 5,
+      "timeframes": {
+        "1h": {
+          "min_move_pct": 0.4
+        },
+        "4h": {
+          "min_move_pct": 0.6
+        },
+        "1d": {
+          "min_move_pct": 1.2
+        }
+      }
+    },
+    "note": "Body extrema of the page: the same causal rule as trends_levels (ADR-064, find_causal_extrema) — a turning point is confirmed `window` bars after it. Major scale and minor dots; the rule is not part of the entry model yet."
+  },
+  "series": {
+    "exclude_weekend": true,
+    "timeframes": {
+      "1h": {
+        "profile_window_bars": 300
+      },
+      "4h": {
+        "profile_window_bars": 200
+      },
+      "1d": {
+        "profile_window_bars": 120
+      }
+    },
+    "note": "Weekend bars are dropped from the series before any window, on the page and in the strategy (ADR-064). profile_window_bars is a placeholder for the volume-by-price window; the entry rule is not defined yet."
+  },
+  "position": {
+    "initial_balance": 100000.0,
+    "position_size_percent": 100.0,
+    "allow_short": true
+  }
+}

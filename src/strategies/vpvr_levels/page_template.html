@@ -1,0 +1,854 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VPVR Levels · график</title>
+<style>
+  :root {
+    --bg: #0d1017;
+    --panel: #151a23;
+    --panel-2: #1b2130;
+    --line: #252c3a;
+    --text: #e6e9ef;
+    --muted: #8b95a7;
+    --accent: #6aa9ff;
+    --res: #f0656b;
+    --sup: #3fb27f;
+    --up: #24a0b1;
+    --down: #ff6464;
+    --radius: 10px;
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.25);
+  }
+  * { box-sizing: border-box; }
+  html { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 13px/1.45 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+  }
+  button, input { font: inherit; color: inherit; }
+
+  /* ---------- header ---------- */
+  .bar {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 16px;
+    padding: 12px 18px;
+    border-bottom: 1px solid var(--line);
+    background: linear-gradient(180deg, #131822, #10141c);
+    position: sticky;
+    top: 0;
+    z-index: 5;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; min-width: 210px; }
+  .brand .dot {
+    width: 9px; height: 9px; border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 4px rgba(106,169,255,.15);
+    flex: none;
+  }
+  .brand h1 { font-size: 14px; margin: 0; font-weight: 600; letter-spacing: .2px; }
+  .brand p { margin: 1px 0 0; font-size: 11px; color: var(--muted); }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-left: auto; }
+
+  .seg {
+    display: inline-flex;
+    padding: 3px;
+    gap: 2px;
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+  }
+  .seg button {
+    border: 0; background: transparent; color: var(--muted);
+    padding: 5px 11px; border-radius: 6px; cursor: pointer;
+    transition: background .15s, color .15s;
+    font-weight: 500;
+  }
+  .seg button:hover { color: var(--text); background: rgba(255,255,255,.04); }
+  .seg button[aria-pressed="true"] {
+    background: var(--accent); color: #08111f; font-weight: 650;
+  }
+  .seg button:focus-visible, .ghost:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px;
+  }
+  .ghost {
+    background: transparent; border: 1px solid var(--line); color: var(--muted);
+    padding: 6px 12px; border-radius: 8px; cursor: pointer; transition: .15s;
+  }
+  .ghost:hover { color: var(--text); border-color: #38405240; background: rgba(255,255,255,.03); }
+  .check { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); cursor: pointer; user-select: none; }
+  .check input { accent-color: var(--accent); width: 15px; height: 15px; cursor: pointer; }
+  .check:hover { color: var(--text); }
+
+  /* ---------- stats ---------- */
+  .stats {
+    flex: none;
+    display: flex; flex-wrap: wrap; gap: 8px;
+    padding: 10px 18px 0;
+  }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; border-radius: 999px;
+    background: var(--panel); border: 1px solid var(--line);
+    color: var(--muted); font-size: 12px; white-space: nowrap;
+  }
+  .pill b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  /* ---------- layout ---------- */
+  .layout {
+    flex: none;
+    display: block;
+    padding: 12px 18px 16px;
+    overflow-x: auto;
+  }
+  .chart-wrap {
+    position: relative;
+    width: 100%;
+    height: clamp(620px, calc(100vh - 130px), 1300px);
+    min-width: 320px;
+    min-height: 300px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  #chart { flex: 1; width: 100%; min-height: 300px; display: block; cursor: crosshair; }
+  #chart.panning { cursor: grabbing; }
+  /* Drag the bottom-right corner to resize the chart in both directions. */
+  .resize {
+    position: absolute; right: 0; bottom: 0; width: 18px; height: 18px;
+    cursor: nwse-resize; z-index: 4; touch-action: none; opacity: .55;
+    border-radius: 0 0 var(--radius) 0;
+    background: linear-gradient(135deg, transparent 0 55%, var(--muted) 55% 62%,
+      transparent 62% 72%, var(--muted) 72% 79%, transparent 79%);
+  }
+  .resize:hover, .resize.active { opacity: 1; }
+  .empty {
+    position: absolute; inset: 0; display: grid; place-items: center;
+    color: var(--muted); font-size: 13px; background: rgba(13,16,23,.6);
+  }
+  .empty[hidden], .tip[hidden] { display: none; }
+  .tip {
+    position: absolute; pointer-events: none; z-index: 3;
+    background: rgba(10,13,19,.96); border: 1px solid var(--line);
+    border-radius: 8px; padding: 8px 10px; min-width: 168px;
+    box-shadow: var(--shadow); font-variant-numeric: tabular-nums;
+    font-size: 12px; line-height: 1.5;
+  }
+  .tip .t { color: var(--muted); margin-bottom: 3px; }
+  .tip .row { display: flex; justify-content: space-between; gap: 14px; }
+  .tip .row span:first-child { color: var(--muted); }
+  .tip .row.ex span:last-child { color: #ffffff; text-align: right; }
+
+  .legend {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 14px;
+    padding: 8px 12px; border-top: 1px solid var(--line);
+    color: var(--muted); font-size: 11.5px; background: #121721;
+  }
+  .legend .dot {
+    width: 8px; height: 8px; border-radius: 50%; display: inline-block;
+    margin-right: 6px; vertical-align: middle;
+  }
+  .legend .dot.high { background: var(--res); }
+  .legend .dot.low { background: var(--sup); }
+  .legend .dot.minor { background: #ffffff; width: 6px; height: 6px; }
+  .legend .ln { width: 14px; height: 2px; border-radius: 1px; display: inline-block; margin-right: 6px; vertical-align: middle; }
+  .legend .ln.poc { background: #f5b942; }
+  .legend .ln.poc-senior { background: #ff3b30; }
+  .legend .sw.va { height: 10px; background: rgba(245,185,66,.18); border: 1px solid rgba(245,185,66,.6); }
+  .legend .hint { margin-left: auto; }
+
+  @media (max-width: 980px) {
+    .chart-wrap { min-height: 380px; }
+  }
+</style>
+</head>
+<body>
+<header class="bar">
+  <div class="brand">
+    <span class="dot"></span>
+    <div>
+      <h1>VPVR Levels</h1>
+      <p id="subtitle">—</p>
+    </div>
+  </div>
+  <div class="controls">
+    <div class="seg" id="tickers" role="group" aria-label="Тикер"></div>
+    <div class="seg" id="timeframes" role="group" aria-label="Таймфрейм"></div>
+    <label class="check"><input type="checkbox" id="minor-on"> мелкие</label>
+    <button class="ghost" id="all" title="A">Вся история</button>
+    <button class="ghost" id="reset" title="R">Сброс вида</button>
+  </div>
+</header>
+
+<div class="stats" id="stats"></div>
+
+<div class="layout">
+  <section class="chart-wrap">
+    <canvas id="chart"></canvas>
+    <div class="tip" id="tip" hidden></div>
+    <div class="empty" id="empty" hidden>Нет свечей для этого среза</div>
+    <div class="resize" id="resize" title="Потяните, чтобы изменить размер графика"></div>
+    <div class="legend">
+      <span><i class="dot high"></i>максимум по телам</span>
+      <span><i class="dot low"></i>минимум по телам</span>
+      <span><i class="dot minor"></i>мелкий экстремум</span>
+      <span><i class="ln poc"></i>POC (профиль последних <span id="poc-win"></span> баров)</span>
+      <span><i class="ln poc-senior"></i>POC старшего ТФ <span id="poc-senior-tf"></span></span>
+      <span><i class="sw va"></i>зона стоимости VAH–VAL</span>
+      <span class="hint" id="params"></span>
+    </div>
+  </section>
+</div>
+
+<script>const DATA = /*__DATA__*/ null;</script>
+<script>
+(() => {
+  "use strict";
+
+  const canvas = document.getElementById("chart");
+  const ctx = canvas.getContext("2d");
+  const tip = document.getElementById("tip");
+  const empty = document.getElementById("empty");
+  const tickersBox = document.getElementById("tickers");
+  const tfBox = document.getElementById("timeframes");
+  const statsBox = document.getElementById("stats");
+  const subtitle = document.getElementById("subtitle");
+  const minorOn = document.getElementById("minor-on");
+  const paramsBox = document.getElementById("params");
+
+  /* Opened as a template (no payload substituted) the page must say so instead
+     of drawing an empty chart. Build the page: python -m src.strategies.vpvr_levels.page */
+  if (!DATA) {
+    empty.textContent = "Это шаблон: соберите страницу — python -m src.strategies.vpvr_levels.page";
+    empty.hidden = false;
+    return;
+  }
+
+  const PAD = { l: 10, r: 82, t: 14, b: 26 };
+  const COLORS = {
+    res: "#f0656b",
+    sup: "#3fb27f",
+    up: "#24a0b1",
+    down: "#ff6464",
+    grid: "rgba(255,255,255,.055)",
+    axis: "#8b95a7",
+    cross: "rgba(255,255,255,.28)",
+    minor: "#ffffff",
+    poc: "#f5b942",
+    pocSenior: "#ff3b30",
+    va: "rgba(245,185,66,.18)",
+    vaEdge: "rgba(245,185,66,.6)",
+    profile: "rgba(106,169,255,.35)",
+  };
+
+  const fmtTime = new Intl.DateTimeFormat("ru-RU", {
+    timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit",
+    year: "2-digit", hour: "2-digit", minute: "2-digit",
+  });
+  const fmtDay = new Intl.DateTimeFormat("ru-RU", {
+    timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", year: "2-digit",
+  });
+  const fmtHour = new Intl.DateTimeFormat("ru-RU", {
+    timeZone: "Europe/Moscow", hour: "2-digit", minute: "2-digit",
+  });
+  const price = (v) => v.toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  const state = {
+    ticker: DATA.order.tickers[0],
+    tf: DATA.order.timeframes[0],
+    minorOn: false,
+    view: null,
+    hover: null,
+    drag: null,
+  };
+
+  const tickers = DATA.order.tickers;
+  const timeframes = DATA.order.timeframes;
+
+  const slice = () => {
+    const byTicker = DATA.tickers[state.ticker];
+    return byTicker ? byTicker[state.tf] || null : null;
+  };
+
+  /* ---------- layout math ---------- */
+  function measure() {
+    const rect = canvas.getBoundingClientRect();
+    const width = Math.max(200, rect.width || 0);
+    const height = Math.max(320, rect.height || 0);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.max(1, Math.round(width * dpr));
+    canvas.height = Math.max(1, Math.round(height * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const inner = height - PAD.t - PAD.b;
+    /* Two panes: price and volume. */
+    const priceH = Math.max(60, inner * 0.78);
+    const volTop = PAD.t + priceH + 16;
+    return {
+      w: width,
+      h: height,
+      top: PAD.t,
+      bottom: PAD.t + priceH,
+      volTop,
+      volBottom: height - PAD.b,
+    };
+  }
+
+  const plotWidth = (L) => Math.max(10, L.w - PAD.l - PAD.r);
+  const barWidth = (L, a, b) => plotWidth(L) / Math.max(1, b - a + 1);
+  const xOf = (i, L, a, b) => PAD.l + (i - a + 0.5) * barWidth(L, a, b);
+  const yOf = (p, L, lo, hi) => L.bottom - ((p - lo) / (hi - lo || 1)) * (L.bottom - L.top);
+
+  /* The whole history is in the payload; the first screen shows the last
+     `visible` bars, the rest is reached by wheel zoom and drag. */
+  const VISIBLE = (DATA.meta && DATA.meta.visible) || 300;
+
+  function defaultView(sliceLen) {
+    const span = Math.max(1, Math.min(VISIBLE, sliceLen));
+    return [sliceLen - span, sliceLen - 1];
+  }
+
+  function clampView(sliceLen) {
+    let [a, b] = state.view || defaultView(sliceLen);
+    const minSpan = Math.min(20, sliceLen);
+    if (b - a + 1 < minSpan) {
+      const mid = Math.round((a + b) / 2);
+      a = mid - Math.floor(minSpan / 2);
+      b = a + minSpan - 1;
+    }
+    a = Math.max(0, Math.min(a, sliceLen - 1));
+    b = Math.max(0, Math.min(b, sliceLen - 1));
+    if (b - a + 1 < minSpan) {
+      if (a === 0) b = Math.min(sliceLen - 1, minSpan - 1);
+      else a = Math.max(0, b - minSpan + 1);
+    }
+    state.view = [a, b];
+  }
+
+  function niceStep(span, target) {
+    const raw = span / Math.max(1, target);
+    const mag = Math.pow(10, Math.floor(Math.log10(raw || 1)));
+    const norm = raw / mag;
+    const mult = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10;
+    return mult * mag;
+  }
+
+  /* ---------- drawing ---------- */
+  function draw() {
+    const s = slice();
+    const L = measure();
+    ctx.clearRect(0, 0, L.w, L.h);
+    if (!s || !s.bars.length) {
+      empty.hidden = false;
+      return;
+    }
+    empty.hidden = true;
+    clampView(s.bars.length);
+    const [a, b] = state.view;
+    const bars = s.bars;
+
+    let lo = Infinity, hi = -Infinity, maxVol = 0;
+    for (let i = a; i <= b; i++) {
+      const bar = bars[i];
+      if (bar[3] < lo) lo = bar[3];
+      if (bar[2] > hi) hi = bar[2];
+      if (bar[5] > maxVol) maxVol = bar[5];
+    }
+    /* Scale follows the candles of the visible window. */
+    const pad = (hi - lo) * 0.06 || hi * 0.01 || 1;
+    lo -= pad; hi += pad;
+
+    /* grid + price axis */
+    const step = niceStep(hi - lo, 6);
+    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "left";
+    for (let p = Math.ceil(lo / step) * step; p <= hi; p += step) {
+      const y = yOf(p, L, lo, hi);
+      ctx.strokeStyle = COLORS.grid;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(PAD.l, Math.round(y) + 0.5);
+      ctx.lineTo(PAD.l + plotWidth(L), Math.round(y) + 0.5);
+      ctx.stroke();
+      ctx.fillStyle = COLORS.axis;
+      ctx.fillText(price(p), PAD.l + plotWidth(L) + 8, y);
+    }
+
+    /* volume */
+    ctx.fillStyle = "rgba(139,149,167,.28)";
+    const bw = barWidth(L, a, b);
+    const volH = Math.max(4, L.volBottom - L.volTop);
+    for (let i = a; i <= b; i++) {
+      const bar = bars[i];
+      const h = maxVol ? (bar[5] / maxVol) * volH : 0;
+      const x = xOf(i, L, a, b);
+      ctx.fillRect(x - bw * 0.32, L.volBottom - h, Math.max(1, bw * 0.64), h);
+    }
+
+    /* candles */
+    const bodyW = Math.max(1, bw * 0.66);
+    for (let i = a; i <= b; i++) {
+      const [, o, h, l, c] = bars[i];
+      const x = xOf(i, L, a, b);
+      const color = c >= o ? COLORS.up : COLORS.down;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(Math.round(x) + 0.5, yOf(h, L, lo, hi));
+      ctx.lineTo(Math.round(x) + 0.5, yOf(l, L, lo, hi));
+      ctx.stroke();
+      const y1 = yOf(Math.max(o, c), L, lo, hi);
+      const y2 = yOf(Math.min(o, c), L, lo, hi);
+      ctx.fillStyle = color;
+      ctx.fillRect(x - bodyW / 2, y1, bodyW, Math.max(1, y2 - y1));
+    }
+
+    /* minor extrema: white dots only, drawn under the major ones. */
+    if (state.minorOn && s.minor) {
+      for (const ex of s.minor) {
+        if (ex.i < a || ex.i > b) continue;
+        const x = xOf(ex.i, L, a, b);
+        const y = yOf(ex.p, L, lo, hi);
+        ctx.beginPath();
+        ctx.arc(x, y, 2.1, 0, Math.PI * 2);
+        ctx.fillStyle = COLORS.minor;
+        ctx.fill();
+      }
+    }
+
+    /* major extrema: body highs and lows confirmed by the window on both sides. */
+    for (const ex of s.extrema || []) {
+      if (ex.i < a || ex.i > b) continue;
+      const x = xOf(ex.i, L, a, b);
+      const y = yOf(ex.p, L, lo, hi);
+      ctx.beginPath();
+      ctx.arc(x, y, 3.4, 0, Math.PI * 2);
+      ctx.fillStyle = ex.kind === "high" ? COLORS.res : COLORS.sup;
+      ctx.fill();
+      ctx.strokeStyle = "rgba(8,10,14,.85)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    /* Causal POC and value area (ADR-069): the level of bar `i` is built from
+       the window that ends on `i`, so it is drawn as a step from bar `i` to
+       `i + 1` — the page must not show it earlier than the strategy knows it. */
+    const poc = s.poc || [];
+    if (poc.length) {
+      ctx.lineWidth = 1;
+      for (let k = 0; k + 1 < poc.length; k++) {
+        const left = poc[k], right = poc[k + 1];
+        if (left.i < a || left.i >= b) continue;
+        const x1 = xOf(left.i, L, a, b);
+        const x2 = xOf(right.i, L, a, b);
+        const yTop = yOf(left.vah, L, lo, hi);
+        const yBottom = yOf(left.val, L, lo, hi);
+        ctx.fillStyle = COLORS.va;
+        ctx.fillRect(x1, yTop, Math.max(1, x2 - x1), Math.max(1, yBottom - yTop));
+      }
+      ctx.strokeStyle = COLORS.poc;
+      ctx.globalAlpha = 0.95;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      let started = false;
+      for (let k = 0; k + 1 < poc.length; k++) {
+        const left = poc[k], right = poc[k + 1];
+        if (left.i < a || left.i >= b) continue;
+        const x1 = xOf(left.i, L, a, b);
+        const x2 = xOf(right.i, L, a, b);
+        const y = yOf(left.poc, L, lo, hi);
+        if (!started) { ctx.moveTo(x1, y); started = true; }
+        ctx.lineTo(x1, y);
+        ctx.lineTo(x2, y);
+      }
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      /* Value-area edges as thin dashed lines. */
+      ctx.strokeStyle = COLORS.vaEdge;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      for (const key of ["vah", "val"]) {
+        ctx.beginPath();
+        let edge = false;
+        for (let k = 0; k + 1 < poc.length; k++) {
+          const left = poc[k], right = poc[k + 1];
+          if (left.i < a || left.i >= b) continue;
+          const x1 = xOf(left.i, L, a, b);
+          const x2 = xOf(right.i, L, a, b);
+          const y = yOf(left[key], L, lo, hi);
+          if (!edge) { ctx.moveTo(x1, y); edge = true; }
+          ctx.lineTo(x1, y);
+          ctx.lineTo(x2, y);
+        }
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+    }
+
+    /* Senior-timeframe POC (ADR-069): change points, the value holds from the
+       close of the senior bar that produced it. Red step line. */
+    const senior = s.poc_senior || [];
+    if (senior.length) {
+      const color = (s.summary && s.summary.poc_senior_color) || COLORS.pocSenior;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.4;
+      ctx.globalAlpha = 0.9;
+      for (let k = 0; k < senior.length; k++) {
+        const start = senior[k].i;
+        const end = k + 1 < senior.length ? senior[k + 1].i : bars.length - 1;
+        if (start > b || end < a) continue;
+        const x1 = xOf(Math.max(start, a), L, a, b);
+        const x2 = xOf(Math.min(end, b), L, a, b);
+        const y = yOf(senior[k].p, L, lo, hi);
+        ctx.beginPath();
+        ctx.moveTo(x1, y);
+        ctx.lineTo(x2, y);
+        if (k + 1 < senior.length && senior[k + 1].i >= a && senior[k + 1].i <= b) {
+          ctx.lineTo(x2, yOf(senior[k + 1].p, L, lo, hi));
+        }
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    /* Volume profile of the last window: a histogram on the right edge of the
+       plot, the POC bin is highlighted. */
+    const prof = s.profile || [];
+    if (prof.length) {
+      const maxV = Math.max(...prof.map((p) => p[1])) || 1;
+      const boxW = Math.min(90, Math.max(40, plotWidth(L) * 0.12));
+      const right = PAD.l + plotWidth(L);
+      const barH = Math.max(1, (prof.length > 1
+        ? Math.abs(yOf(prof[0][0], L, lo, hi) - yOf(prof[1][0], L, lo, hi))
+        : 6) - 1);
+      for (const [priceLevel, volume] of prof) {
+        if (priceLevel < lo || priceLevel > hi) continue;
+        const y = yOf(priceLevel, L, lo, hi);
+        const w = (volume / maxV) * boxW;
+        ctx.fillStyle = COLORS.profile;
+        ctx.fillRect(right - w, y - barH / 2, w, barH);
+      }
+      if (poc.length) {
+        const last = poc[poc.length - 1];
+        const y = yOf(last.poc, L, lo, hi);
+        ctx.fillStyle = "rgba(245,185,66,.35)";
+        ctx.fillRect(right - boxW, y - barH / 2, boxW, barH);
+      }
+    }
+
+    /* The entry model is not set yet (ADR-069): no lines and no levels beyond the POC. */
+
+    /* time axis */
+    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.fillStyle = COLORS.axis;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    const tickEvery = Math.max(1, Math.ceil((b - a + 1) / 7));
+    for (let i = a; i <= b; i += tickEvery) {
+      const x = xOf(i, L, a, b);
+      const date = new Date(bars[i][0]);
+      const label = state.tf === "1d" ? fmtDay.format(date) : fmtHour.format(date);
+      ctx.fillText(label, Math.min(Math.max(x, PAD.l + 20), PAD.l + plotWidth(L) - 20), L.h - PAD.b + 6);
+    }
+
+    /* crosshair */
+    if (state.hover) {
+      const { i, y } = state.hover;
+      const x = xOf(i, L, a, b);
+      ctx.strokeStyle = COLORS.cross;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(x + 0.5, L.top);
+      ctx.lineTo(x + 0.5, L.volBottom);
+      ctx.moveTo(PAD.l, y + 0.5);
+      ctx.lineTo(PAD.l + plotWidth(L), y + 0.5);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const value = lo + ((L.bottom - y) / (L.bottom - L.top)) * (hi - lo);
+      ctx.fillStyle = "#0d1017";
+      ctx.fillRect(PAD.l + plotWidth(L) + 2, y - 9, 78, 18);
+      ctx.strokeStyle = COLORS.cross;
+      ctx.strokeRect(PAD.l + plotWidth(L) + 2.5, y - 8.5, 77, 17);
+      ctx.fillStyle = "#e6e9ef";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(price(value), PAD.l + plotWidth(L) + 8, y);
+    }
+  }
+
+  /* ---------- tooltip ---------- */
+  function updateTip(evt) {
+    const s = slice();
+    if (!s || !s.bars.length || !state.hover) { tip.hidden = true; return; }
+    const bar = s.bars[state.hover.i];
+    const date = new Date(bar[0]);
+    const bull = bar[4] >= bar[1];
+    tip.innerHTML =
+      '<div class="t">' + fmtTime.format(date) + "</div>" +
+      '<div class="row"><span>O</span><span>' + price(bar[1]) + "</span></div>" +
+      '<div class="row"><span>H</span><span>' + price(bar[2]) + "</span></div>" +
+      '<div class="row"><span>L</span><span>' + price(bar[3]) + "</span></div>" +
+      '<div class="row"><span>C</span><span style="color:' + (bull ? COLORS.up : COLORS.down) + '">' + price(bar[4]) + "</span></div>" +
+      '<div class="row"><span>V</span><span>' + Math.round(bar[5]).toLocaleString("ru-RU") + "</span></div>";
+    const extrema = state.minorOn ? (s.extrema || []).concat(s.minor || []) : (s.extrema || []);
+    for (const ex of extrema) {
+      if (ex.i !== state.hover.i) continue;
+      const label = (ex.kind === "high" ? "максимум" : "минимум") +
+        (s.minor && s.minor.includes(ex) ? " мелкий" : "");
+      const confirm = ex.confirm == null ? "" :
+        " · подтв. " + fmtTime.format(new Date(s.bars[ex.confirm][0]));
+      tip.innerHTML += '<div class="row ex"><span>' + label + '</span><span>' +
+        price(ex.p) + confirm + "</span></div>";
+    }
+    /* An extremum becomes known `window` bars after its bar: show what was
+       confirmed on the hovered bar, the strategy cannot use it earlier. */
+    for (const ex of s.extrema || []) {
+      if (ex.confirm !== state.hover.i) continue;
+      tip.innerHTML += '<div class="row ex"><span>подтв. ' +
+        (ex.kind === "high" ? "максимум" : "минимум") + '</span><span>' + price(ex.p) + "</span></div>";
+    }
+    /* Causal POC of the hovered bar (known on its close). */
+    const pocHere = (s.poc || []).find((item) => item.i === state.hover.i);
+    if (pocHere) {
+      tip.innerHTML += '<div class="row ex"><span>POC</span><span>' + price(pocHere.poc) + "</span></div>" +
+        '<div class="row ex"><span>VAH</span><span>' + price(pocHere.vah) + "</span></div>" +
+        '<div class="row ex"><span>VAL</span><span>' + price(pocHere.val) + "</span></div>";
+    }
+    /* Senior POC that was already published on the hovered bar. */
+    let seniorHere = null;
+    for (const item of s.poc_senior || []) {
+      if (item.i <= state.hover.i) seniorHere = item;
+      else break;
+    }
+    if (seniorHere) {
+      const tf = (s.summary && s.summary.poc_senior_timeframe) || "";
+      tip.innerHTML += '<div class="row ex"><span style="color:' + COLORS.pocSenior +
+        '">POC ст. ТФ ' + tf + '</span><span>' + price(seniorHere.p) + "</span></div>";
+    }
+    tip.hidden = false;
+    const rect = canvas.getBoundingClientRect();
+    const x = evt.clientX - rect.left;
+    const y = evt.clientY - rect.top;
+    const w = tip.offsetWidth, h = tip.offsetHeight;
+    tip.style.left = (x + w + 18 > rect.width ? x - w - 14 : x + 14) + "px";
+    tip.style.top = Math.max(6, Math.min(y - h / 2, rect.height - h - 6)) + "px";
+  }
+
+  function indexAt(clientX) {
+    const s = slice();
+    if (!s) return null;
+    const L = measure();
+    const [a, b] = state.view;
+    const rect = canvas.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const idx = a + Math.floor((x - PAD.l) / barWidth(L, a, b));
+    if (idx < a || idx > b) return null;
+    return Math.max(0, Math.min(s.bars.length - 1, idx));
+  }
+
+  /* ---------- ui ---------- */
+  function chip(label, pressed, onClick, title) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = label;
+    b.setAttribute("aria-pressed", String(pressed));
+    if (title) b.title = title;
+    b.addEventListener("click", onClick);
+    return b;
+  }
+
+  function renderSegments() {
+    tickersBox.replaceChildren(...tickers.map((t) =>
+      chip(t, t === state.ticker, () => { state.ticker = t; state.view = null; sync(); })));
+    tfBox.replaceChildren(...timeframes.map((tf) =>
+      chip(tf, tf === state.tf, () => { state.tf = tf; state.view = null; sync(); })));
+  }
+
+  function renderStats() {
+    const s = slice();
+    if (!s || !s.bars.length) { statsBox.replaceChildren(); return; }
+    const sm = s.summary;
+    const last = new Date(s.bars[s.bars.length - 1][0]);
+    const items = [
+      ["Баров", s.bars.length],
+      ["Экстремумов", sm.extrema],
+      ["Максимумов", sm.highs, "res"],
+      ["Минимумов", sm.lows, "sup"],
+      ["Окно профиля", sm.profile_window_bars + " бар."],
+      ["POC баров", sm.poc_bars],
+      ["Окно POC", sm.poc_window],
+    ];
+    if (sm.poc_senior_timeframe) items.push(["POC ст. ТФ", sm.poc_senior_timeframe]);
+    if (state.minorOn && sm.minor) items.push(["Мелких", sm.minor]);
+    if (sm.weekend) items.push(["Выходных убрано", sm.weekend]);
+    statsBox.replaceChildren(...items.map(([label, value, cls]) => {
+      const el = document.createElement("span");
+      el.className = "pill" + (cls ? " " + cls : "");
+      el.innerHTML = label + " <b>" + value + "</b>";
+      return el;
+    }));
+    document.getElementById("poc-win").textContent = sm.poc_window;
+    document.getElementById("poc-senior-tf").textContent =
+      sm.poc_senior_timeframe ? "(" + sm.poc_senior_timeframe + ")" : "";
+    paramsBox.textContent =
+      "экстремумы по телам: окно " + sm.window + " баров, ход " + sm.min_move_pct +
+      "% · мелкие: окно " + sm.minor_window + ", ход " + sm.minor_min_move_pct +
+      "% · экстремум подтверждается через " + sm.window + " баров после него" +
+      " · POC: профиль последних " + sm.poc_window + " торговых баров, шаг бина " +
+      sm.poc_step_pct + "% от первого закрытия, зона стоимости " +
+      Math.round(sm.poc_value_area_pct * 100) + "%, уровень известен на закрытии бара" +
+      (sm.weekend ? " · выходные бары исключены из ряда" : "");
+    subtitle.textContent = state.ticker + " · " + state.tf + " · последний бар " + fmtTime.format(last);
+  }
+
+  function sync() {
+    renderSegments();
+    renderStats();
+    draw();
+  }
+
+  /* ---------- interactions ---------- */
+  canvas.addEventListener("mousemove", (evt) => {
+    if (state.drag) {
+      const s = slice();
+      if (!s) return;
+      const L = measure();
+      const bw = barWidth(L, state.view[0], state.view[1]);
+      const shift = Math.round((state.drag.x - evt.clientX) / bw);
+      const span = state.drag.b - state.drag.a;
+      let a = state.drag.a + shift;
+      a = Math.max(0, Math.min(a, s.bars.length - 1 - span));
+      state.view = [a, a + span];
+      draw();
+      tip.hidden = true;
+      return;
+    }
+    const idx = indexAt(evt.clientX);
+    const rect = canvas.getBoundingClientRect();
+    state.hover = idx === null ? null : { i: idx, y: evt.clientY - rect.top };
+    draw();
+    updateTip(evt);
+  });
+
+  canvas.addEventListener("mouseleave", () => {
+    state.hover = null;
+    tip.hidden = true;
+    draw();
+  });
+
+  canvas.addEventListener("mousedown", (evt) => {
+    const s = slice();
+    if (!s) return;
+    state.drag = { x: evt.clientX, a: state.view[0], b: state.view[1] };
+    canvas.classList.add("panning");
+  });
+
+  window.addEventListener("mouseup", () => {
+    state.drag = null;
+    canvas.classList.remove("panning");
+  });
+
+  canvas.addEventListener("wheel", (evt) => {
+    const s = slice();
+    if (!s || !s.bars.length) return;
+    evt.preventDefault();
+    const L = measure();
+    const [a, b] = state.view;
+    const rect = canvas.getBoundingClientRect();
+    const ratio = Math.min(0.95, Math.max(0.05, (evt.clientX - rect.left - PAD.l) / plotWidth(L)));
+    const anchor = a + ratio * (b - a);
+    const factor = evt.deltaY > 0 ? 1.18 : 1 / 1.18;
+    const span = Math.max(20, Math.min(s.bars.length, Math.round((b - a + 1) * factor)));
+    let na = Math.round(anchor - ratio * (span - 1));
+    na = Math.max(0, Math.min(na, s.bars.length - span));
+    state.view = [na, na + span - 1];
+    draw();
+  }, { passive: false });
+
+  minorOn.addEventListener("change", () => {
+    state.minorOn = minorOn.checked;
+    renderStats();
+    draw();
+  });
+
+  document.getElementById("reset").addEventListener("click", () => {
+    state.view = null;
+    draw();
+  });
+
+  document.getElementById("all").addEventListener("click", () => {
+    const s = slice();
+    if (!s || !s.bars.length) return;
+    state.view = [0, s.bars.length - 1];
+    draw();
+  });
+
+  document.addEventListener("keydown", (evt) => {
+    if (evt.target && /^(INPUT|TEXTAREA|SELECT)$/.test(evt.target.tagName)) return;
+    const map = { "1": 0, "2": 1, "3": 2, "4": 3 };
+    if (evt.key in map && tickers[map[evt.key]]) {
+      state.ticker = tickers[map[evt.key]];
+      state.view = null; sync(); return;
+    }
+    const tfKey = evt.key.toLowerCase();
+    const tfMap = { h: "1h", "4": "4h", d: "1d" };
+    if (tfMap[tfKey] && timeframes.includes(tfMap[tfKey])) {
+      state.tf = tfMap[tfKey];
+      state.view = null; sync(); return;
+    }
+    if (tfKey === "r") { state.view = null; draw(); }
+    if (tfKey === "a") {
+      const s = slice();
+      if (s && s.bars.length) { state.view = [0, s.bars.length - 1]; draw(); }
+    }
+  });
+
+  /* ---------- resize: drag the bottom-right corner in both directions ---------- */
+  const wrap = canvas.closest(".chart-wrap");
+  const resizer = document.getElementById("resize");
+  let resizing = null;
+  const MIN_W = 320, MIN_H = 300, MAX_W = 6000, MAX_H = 4000;
+
+  resizer.addEventListener("mousedown", (evt) => {
+    evt.preventDefault();
+    evt.stopPropagation();
+    const rect = wrap.getBoundingClientRect();
+    resizing = { x: evt.clientX, y: evt.clientY, w: rect.width, h: rect.height };
+    resizer.classList.add("active");
+  });
+
+  window.addEventListener("mousemove", (evt) => {
+    if (!resizing) return;
+    const w = Math.max(MIN_W, Math.min(MAX_W, resizing.w + (evt.clientX - resizing.x)));
+    const h = Math.max(MIN_H, Math.min(MAX_H, resizing.h + (evt.clientY - resizing.y)));
+    wrap.style.width = Math.round(w) + "px";
+    wrap.style.height = Math.round(h) + "px";
+  });
+
+  window.addEventListener("mouseup", () => {
+    if (!resizing) return;
+    resizing = null;
+    resizer.classList.remove("active");
+  });
+
+  new ResizeObserver(() => draw()).observe(canvas);
+
+  sync();
+})();
+</script>
+</body>
+</html>

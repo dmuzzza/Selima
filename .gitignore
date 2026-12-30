@@ -63,6 +63,9 @@ src/strategies/trends_levels/trends_levels.html
 src/strategies/trends_levels/trends_levels_data.json
 src/strategies/trends_levels/trends_levels_report.html
 src/strategies/trends_levels/trends_levels_report_data.json
+# Generated page of the vpvr_levels strategy: template and builder are in git
+src/strategies/vpvr_levels/vpvr_levels.html
+src/strategies/vpvr_levels/vpvr_levels_data.json
 report.html
 data/
 !data/.gitkeep
